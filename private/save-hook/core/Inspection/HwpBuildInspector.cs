@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security;
 using System.Text;
 namespace HwpSaveHook.Launcher.Inspection;
 
@@ -211,30 +212,38 @@ public static class HwpBuildInspector
                     .Where(path => !path.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase))
                     .ToList();
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException
+                                          or ArgumentException or NotSupportedException)
             {
                 return null;
             }
         }
 
         bool inspectedAny = false;
+        bool anyUnreadable = false;
         foreach (string candidate in candidates)
         {
             byte[] module;
             try
             {
                 var info = new FileInfo(candidate);
-                if (!info.Exists || info.Length > MaxModuleBytes) return null;
+                if (!info.Exists || info.Length > MaxModuleBytes)
+                {
+                    anyUnreadable = true;
+                    continue;
+                }
                 module = File.ReadAllBytes(info.FullName);
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException
+                                          or ArgumentException or NotSupportedException)
             {
-                return null;
+                anyUnreadable = true;
+                continue;
             }
             inspectedAny = true;
             if (ContainsAnyMarker(module)) return true;
         }
-        return inspectedAny ? false : null;
+        return anyUnreadable ? null : inspectedAny ? false : null;
     }
 
     internal static bool ContainsAnyMarker(byte[] data)

@@ -149,6 +149,15 @@ internal static class BuildInspectionTests
                 bool? cleanVersioned = HwpBuildInspector.DetectForcedHwpxCode(clean, versionedHwp);
                 File.WriteAllBytes(versionedModule, System.Text.Encoding.ASCII.GetBytes("HncCertificationProxy IsGovernmentProduct"));
                 bool? tracedVersioned = HwpBuildInspector.DetectForcedHwpxCode(clean, versionedHwp);
+                string lockedModule = Path.Combine(versionedDir, "HncOfficeModule090.dll");
+                using (var locked = new FileStream(lockedModule, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+                {
+                    bool? markerBesideLocked = HwpBuildInspector.DetectForcedHwpxCode(clean, versionedHwp);
+                    File.WriteAllBytes(versionedModule, System.Text.Encoding.ASCII.GetBytes("HncCertificationProxy IsTrialProduct"));
+                    bool? cleanBesideLocked = HwpBuildInspector.DetectForcedHwpxCode(clean, versionedHwp);
+                    h.Check("forced HWPX: unreadable module never hides markers in sibling modules and otherwise stays unknown",
+                        markerBesideLocked == true && cleanBesideLocked is null);
+                }
                 h.Check("forced HWPX: versioned edition modules like HncOfficeModule100.dll are detected",
                     cleanVersioned == false && tracedVersioned == true);
             }

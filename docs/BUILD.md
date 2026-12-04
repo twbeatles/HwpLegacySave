@@ -54,7 +54,7 @@ GUI의 업데이트 흐름은 다음과 같습니다.
 
 - 처음 열 때 다음 위치에서 `Hwp.exe`를 찾습니다.
   - App Paths, COM(`HWPFrame.HwpObject`·`HWPFrame.HwpObject.2`) 등록, `.hwp`·`.hwpx` 문서 연결(`UserChoiceLatest`·`UserChoice`)
-  - 한컴 설치 프로그램의 `HNC` 레지스트리: `Hwp\{버전}\Capabilities`, `Shared`의 `Hnc Path*`, `Install Information\Hwp*`, `Common*`, `HncUpdate\HOffice_*`
+  - 한컴 설치 프로그램의 `HNC` 레지스트리: `Hwp\{버전}\Capabilities`, `Hwp\{버전}\HwpFrame\AppState`, `Shared`의 `Hnc Path*`, `Install Information\Hwp*`, `Common*`, `HncUpdate\HOffice_*`(하위 `Hwp*\FilePath` 포함)
   - 프로그램 추가/제거 목록, 실행 중인 한글 프로세스
   - 모든 고정 디스크의 `HNC`·`Hancom`, `Program Files`, `Program Files (x86)` 아래 `Office*\HOffice*\Bin`
 

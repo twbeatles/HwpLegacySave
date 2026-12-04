@@ -119,6 +119,39 @@ internal static class DiscoveryTests
 
                 File.WriteAllText(custom, "not an executable");
                 h.Check("discovery: rejects a non-executable Hwp.exe", HwpInstallations.FindPreferred(custom) is null);
+
+                // 한글 2018 레지스트리 구조(Hwp\10.0\HwpFrame\AppState, Shared\HncUpdate\HOffice_NEO2\Hwp100\FilePath)를 재현한다.
+                string regTestPath = $@"Software\HwpSaveHookTest\{Guid.NewGuid():N}";
+                try
+                {
+                    using (Microsoft.Win32.RegistryKey testHnc = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(regTestPath)!)
+                    {
+                        string bin2018 = Path.Combine(dir, "Reg2018", "HOffice100", "Bin");
+                        string exe2018App = Path.Combine(bin2018, "Hwp.exe");
+                        string root2018Update = Path.Combine(dir, "Reg2018Update");
+                        string exe2018Update = Path.Combine(root2018Update, "HOffice100", "Bin", "Hwp.exe");
+                        using (Microsoft.Win32.RegistryKey appState = testHnc.CreateSubKey(@"Hwp\10.0\HwpFrame\AppState")!)
+                        {
+                            appState.SetValue("Common Path", bin2018);
+                        }
+                        using (Microsoft.Win32.RegistryKey hwpUpdate = testHnc.CreateSubKey(@"Shared\HncUpdate\HOffice_NEO2\Hwp100")!)
+                        {
+                            hwpUpdate.SetValue("FilePath", exe2018Update);
+                        }
+
+                        var regCandidates = new List<string>();
+                        var scannedRoots = new List<string>();
+                        HwpInstallations.AddHancomRegistry(testHnc, regCandidates, scannedRoots.Add);
+                        h.Check("discovery: reads 2018 AppState Common Path and HncUpdate nested FilePath",
+                            regCandidates.Contains(exe2018App, StringComparer.OrdinalIgnoreCase) &&
+                            regCandidates.Contains(exe2018Update, StringComparer.OrdinalIgnoreCase));
+                    }
+                }
+                finally
+                {
+                    try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(regTestPath, throwOnMissingSubKey: false); }
+                    catch { /* best effort */ }
+                }
             }
             finally
             {

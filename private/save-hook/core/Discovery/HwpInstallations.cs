@@ -363,10 +363,11 @@ public static class HwpInstallations
     /// <summary>
     /// 한컴오피스 설치 프로그램이 남기는 자체 레지스트리(HNC 키). 버전 번호(100·110·120·130 …)와 관계없이 열거한다.
     /// - HNC\Hwp\{버전}\Capabilities: ApplicationIcon = "...\Bin\hwp.exe",0
+    /// - HNC\Hwp\{버전}\HwpFrame\AppState: "Common Path" = ...\Bin\, "Hnc Path*" = 설치 루트 (한글 2018 등)
     /// - HNC\Shared: "Hnc Path{번호}" = 설치 루트
     /// - HNC\Shared\Install Information\Hwp{번호}: Path = 설치 루트
     /// - HNC\Shared\Common{버전}: "Common Path" = ...\Bin\
-    /// - HNC\Shared\HncUpdate\HOffice_*: Path = 설치 루트
+    /// - HNC\Shared\HncUpdate\HOffice_*: Path = 설치 루트 및 하위 Hwp*\FilePath = ...\Bin\Hwp.exe
     /// </summary>
     private static void AddHancomRegistry(ICollection<string> candidates, Action<string> scanFolder, RegistryHive hive, RegistryView view,
         CancellationToken cancellationToken)
@@ -376,7 +377,16 @@ public static class HwpInstallations
             using RegistryKey root = RegistryKey.OpenBaseKey(hive, view);
             using RegistryKey? hnc = root.OpenSubKey(@"Software\HNC");
             if (hnc is null) return;
+            AddHancomRegistry(hnc, candidates, scanFolder, cancellationToken);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { }
+    }
 
+    internal static void AddHancomRegistry(RegistryKey hnc, ICollection<string> candidates, Action<string> scanFolder,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
             using (RegistryKey? hwp = hnc.OpenSubKey("Hwp"))
             {
                 foreach (string version in hwp?.GetSubKeyNames() ?? [])
@@ -384,6 +394,18 @@ public static class HwpInstallations
                     cancellationToken.ThrowIfCancellationRequested();
                     using RegistryKey? capabilities = hwp!.OpenSubKey($@"{version}\Capabilities");
                     AddCandidate(candidates, capabilities?.GetValue("ApplicationIcon") as string);
+
+                    using RegistryKey? appState = hwp.OpenSubKey($@"{version}\HwpFrame\AppState");
+                    if (appState is null) continue;
+                    AddCommonBin(appState.GetValue("Common Path") as string);
+                    foreach (string name in appState.GetValueNames())
+                    {
+                        if (name.StartsWith("Hnc Path", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(name, "Path", StringComparison.OrdinalIgnoreCase))
+                        {
+                            AddRoot(appState.GetValue(name) as string);
+                        }
+                    }
                 }
             }
 
@@ -399,19 +421,17 @@ public static class HwpInstallations
                 if (name.StartsWith("Common", StringComparison.OrdinalIgnoreCase))
                 {
                     using RegistryKey? common = shared.OpenSubKey(name);
-                    if (common?.GetValue("Common Path") is string bin && NormalizeAbsolutePath(Clean(bin)) is string binPath)
-                    {
-                        candidates.Add(Path.Combine(binPath, "Hwp.exe"));
-                    }
+                    AddCommonBin(common?.GetValue("Common Path") as string);
                 }
             }
             AddRootsFrom(shared, "Install Information", key => key.StartsWith("Hwp", StringComparison.OrdinalIgnoreCase) ||
                                                               key.StartsWith("HOffice", StringComparison.OrdinalIgnoreCase));
-            AddRootsFrom(shared, "HncUpdate", key => key.StartsWith("HOffice", StringComparison.OrdinalIgnoreCase));
+            AddRootsFrom(shared, "HncUpdate", key => key.StartsWith("HOffice", StringComparison.OrdinalIgnoreCase),
+                scanNestedHwp: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { }
 
-        void AddRootsFrom(RegistryKey shared, string subKey, Func<string, bool> include)
+        void AddRootsFrom(RegistryKey shared, string subKey, Func<string, bool> include, bool scanNestedHwp = false)
         {
             using RegistryKey? parent = shared.OpenSubKey(subKey);
             foreach (string name in parent?.GetSubKeyNames() ?? [])
@@ -419,7 +439,26 @@ public static class HwpInstallations
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!include(name)) continue;
                 using RegistryKey? entry = parent!.OpenSubKey(name);
-                AddRoot(entry?.GetValue("Path") as string);
+                if (entry is null) continue;
+                AddRoot(entry.GetValue("Path") as string);
+                if (!scanNestedHwp) continue;
+                foreach (string childName in entry.GetSubKeyNames())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!childName.StartsWith("Hwp", StringComparison.OrdinalIgnoreCase)) continue;
+                    using RegistryKey? child = entry.OpenSubKey(childName);
+                    if (child is null) continue;
+                    AddCandidate(candidates, child.GetValue("FilePath") as string);
+                    AddRoot(child.GetValue("Path") as string);
+                }
+            }
+        }
+
+        void AddCommonBin(string? bin)
+        {
+            if (bin is not null && NormalizeAbsolutePath(Clean(bin)) is string binPath)
+            {
+                candidates.Add(Path.Combine(binPath, "Hwp.exe"));
             }
         }
 
