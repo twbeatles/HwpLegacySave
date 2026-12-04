@@ -103,7 +103,7 @@ DoSaveDocument
 
 | 버전 | `Hwp.exe` 구조·저장 분기 | 설치 탐지 | 실제 저장·내보내기 |
 |---|---|---|---|
-| 2018 `10.0.0.14945` | 공식 패치의 HWPX 저장 개선 확인 | `HOffice100` 경로 재현 | 실설치본 필요 |
+| 2018 `10.0.0.14945` | .NET WPF x86, `Hwp.HwpFrame::ConvertToHwpxPath`(`0x060007BA`) 및 IL 지문 일치 확인 | 실설치본(`HOffice100`) 탐지 · 프로파일러 연결(`request-accepted`) 확인 | 대화형 UI 저장(`Ctrl+S` ON/OFF)·`export-hwp` 실기 확인 필요 |
 | 2020 `11.0.0.9172` | 공식 패치의 HWPX 저장 개선 확인 | `HOffice110` 경로 재현 | 실설치본 필요 |
 | 2022 교육기관용 `12.0.0.4645` | .NET WPF x86, `ConvertToHwpxPath` 확인 | 실설치본 | 저장 유지 및 내보내기 검증 |
 | 2022 공공기관용 및 다른 빌드 | 교육기관용 바이너리에 공공기관 조건이 포함됨 | `HOffice120` 경로 | 에디션별 실설치본 필요 |
@@ -162,6 +162,24 @@ DoSaveDocument
 
 에디션 표기(교육기관용·공공기관용)는 바이너리에서 읽지 않았습니다. OFF에서 강제 전환이 일어났으므로 둘 중 하나이며, 카탈로그에는 "한글 2024 기관용"으로 적었습니다. 새 문서 첫 저장과 서식이 많은 문서의 저장은 아직 시험하지 않았습니다(`docs/MANUAL-VERIFICATION.md` §1).
 
+## 한글 2018 10.0.0.14945 실설치본 확인
+
+2026년 12월 4일에 `C:\Program Files (x86)\HNC\Office 2018\HOffice100\Bin\Hwp.exe`를 정적 분석(런처 `inspect`, `rea-agents`, `ilspycmd`) 및 프로파일러 연결 실행으로 확인했습니다.
+
+| 항목 | 값 |
+|---|---|
+| 파일 버전 | `10.0.0.14945` |
+| SHA-256 | `27AEE96D30815EEAE70320BED5EFD399967D502C0E6F7A836948D1F6542DBB63` |
+| 구조 | .NET Framework 4 (`v4.0.30319`) x86, MVID `6162895f-bfd6-49f9-8f29-9083891a305e` |
+| 대상 메서드 | `Hwp.HwpFrame::ConvertToHwpxPath`, 토큰 `0x060007BA`, 시그니처 `20 02 02 10 0E 10 0E` |
+| 호출 순서(IL 지문) | `IsNullOrEmpty` → `EndsWith` → `Equals` → `TryCreate` → `get_IsFile` → `HncCertificationProxy` 생성 → `IsGovernmentProduct` → `IsEducationProduct` → `GetUniqueHwpxPath` (VFS 분기 없이 2022와 동일 의미) |
+| 저장 흐름 | `HwpFrame::DoSaveDocument`(`0x060007BC`)·`DoSaveActiveDocument`(`0x060007BD`)가 이 메서드를 부르고, 전환되면 `ShowHwpxConvertedMessage`(`0x060007BB`)를 띄움. `HwpAppModule100.dll`은 C++/CLI 프록시만 담당 |
+| 에디션 모듈 | 같은 폴더의 `HncOfficeModule100.dll`(2022/2024의 `HncOfficeModule.dll`에 대응). `HwpBuildInspector.DetectForcedHwpxCode`가 `HncOfficeModule*.dll`도 함께 찾도록 보강함 |
+| `list`·`inspect` 판정 | `compatible-needs-opt-in` (`targetSemanticsMatch: true`). 오토메이션(`HWPFrame.HwpObject`) `Registry32` 등록 확인 |
+| 프로파일러 연결(`--allow-compatible`) | x86 `HwpSaveHookProfiler.dll` 로드, `ModuleLoadFinished`, `RequestReJIT(hr=0x00000000)`, `ReJITState: token=0x060007BA state=request-accepted` 및 한글 편집기 창 기동 확인 |
+
+대화형 데스크톱 포그라운드 입력(`Ctrl+S` 저장 유지 ON/OFF 대조 및 `export-hwp` 파일 접근 승인 창 응답)은 비대화형 세션 제한(`GetForegroundWindow() == 0`)으로 자동 완료되지 않았습니다. 따라서 `HwpBuildCatalog.Verified`·`Target.h` 등록은 대화형 실기 저장 확인 뒤 진행합니다(`compatible` 실험 모드로 사용 가능).
+
 ## 런처의 판정 단계
 
 | 판정(`reason`) | 의미 | HWP 모드 |
@@ -170,7 +188,7 @@ DoSaveDocument
 | `compatible-needs-opt-in` | 검증 목록에 없는 빌드의 시그니처와 IL 지문 일치 | 사용자가 **검증되지 않은 한글 버전에도 시도**를 켜야 적용 |
 | `compatible-signature` | 위 설정을 켠 상태 | 적용(compatible, 실험) |
 | `native-build-unsupported` | `Hwp.exe`가 .NET이 아님 | 불가 |
-| `no-forced-hwpx` | x86 .NET이고 대상 메서드가 없으며, `Hwp.exe`와 같은 폴더의 `HncOfficeModule.dll` 어디에도 HWPX 전환·에디션 판정 이름이 없음 | 필요 없음. HWP 저장 유지가 ON이어도 확인 없이 일반 실행 |
+| `no-forced-hwpx` | x86 .NET이고 대상 메서드가 없으며, `Hwp.exe`와 같은 폴더의 `HncOfficeModule*.dll` 어디에도 HWPX 전환·에디션 판정 이름이 없음 | 필요 없음. HWP 저장 유지가 ON이어도 확인 없이 일반 실행 |
 | `target-not-found` | .NET이지만 대상 메서드가 없음. HWPX 전환 코드의 흔적이 있거나 에디션 모듈을 읽지 못해 판단할 수 없음 | 불가 |
 | `target-semantics-differ` | 이름·시그니처는 같지만 IL 지문(에디션 판정·HWPX 경로 생성)이 다름 | 불가 |
 

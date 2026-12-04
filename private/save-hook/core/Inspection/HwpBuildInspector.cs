@@ -169,8 +169,9 @@ public static class HwpBuildInspector
     internal static readonly string[] ForcedHwpxMarkers =
         ["ConvertToHwpxPath", "GetUniqueHwpxPath", "IsEducationProduct", "IsGovernmentProduct"];
 
-    /// <summary>한글 2022에서 에디션(교육·공공기관용) 판정 메서드를 제공하는 어셈블리. Hwp.exe와 같은 폴더에 있다.</summary>
+    /// <summary>한글 2022·2024에서 에디션(교육·공공기관용) 판정 메서드를 제공하는 어셈블리. 한글 2018은 HncOfficeModule100.dll처럼 버전 번호가 붙는다.</summary>
     internal const string EditionModuleName = "HncOfficeModule.dll";
+    private const string EditionModuleSearchPattern = "HncOfficeModule*.dll";
 
     private const long MaxModuleBytes = 64L * 1024 * 1024;
 
@@ -194,18 +195,46 @@ public static class HwpBuildInspector
         if (ContainsAnyMarker(image)) return true;
         string? directory = Path.GetDirectoryName(hwpPath);
         if (string.IsNullOrEmpty(directory)) return null;
-        byte[]? module;
-        try
+
+        string defaultModule = Path.Combine(directory, EditionModuleName);
+        IEnumerable<string> candidates;
+        if (File.Exists(defaultModule))
         {
-            var info = new FileInfo(Path.Combine(directory, EditionModuleName));
-            if (!info.Exists || info.Length > MaxModuleBytes) return null;
-            module = File.ReadAllBytes(info.FullName);
+            candidates = [defaultModule];
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        else
         {
-            return null;
+            try
+            {
+                if (!Directory.Exists(directory)) return null;
+                candidates = Directory.EnumerateFiles(directory, EditionModuleSearchPattern)
+                    .Where(path => !path.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return null;
+            }
         }
-        return ContainsAnyMarker(module);
+
+        bool inspectedAny = false;
+        foreach (string candidate in candidates)
+        {
+            byte[] module;
+            try
+            {
+                var info = new FileInfo(candidate);
+                if (!info.Exists || info.Length > MaxModuleBytes) return null;
+                module = File.ReadAllBytes(info.FullName);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return null;
+            }
+            inspectedAny = true;
+            if (ContainsAnyMarker(module)) return true;
+        }
+        return inspectedAny ? false : null;
     }
 
     internal static bool ContainsAnyMarker(byte[] data)

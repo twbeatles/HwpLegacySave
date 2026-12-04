@@ -36,6 +36,16 @@
 
 시험하지 않은 것: 새 문서의 첫 저장, 표·그림이 있는 서식 문서, 에디션(교육·공공기관용) 구분. [수동 검증 체크리스트](../../MANUAL-VERIFICATION.md)에 남겨 두었습니다. 자세한 구조 분석은 [버전별 호환성](../../VERSION-COMPATIBILITY.md)에 있습니다.
 
+## 한글 2018 호환성 (2026-12-04)
+
+한글 2018(`10.0.0.14945`, `C:\Program Files (x86)\HNC\Office 2018\HOffice100\Bin\Hwp.exe`) 실설치본에서 정적 분석(`rea-agents`·`ilspycmd`·`inspect`) 및 프로파일러 연결을 확인했습니다.
+
+- SHA-256 `27AEE96D…DBB63`, MVID `6162895f-bfd6-49f9-8f29-9083891a305e`, x86 `.NET Framework 4`.
+- 대상 메서드 `Hwp.HwpFrame::ConvertToHwpxPath`(토큰 `0x060007BA`)와 `DoSaveDocument`/`DoSaveActiveDocument` 호출 흐름이 2022와 동일하며(`IsVfsFile` 분기만 없음), `compatible` 판정을 통과했습니다.
+- 에디션 모듈 이름이 `HncOfficeModule100.dll`이므로 `HwpBuildInspector.DetectForcedHwpxCode`가 `HncOfficeModule*.dll`을 함께 검사하도록 보강했습니다.
+- `hwp-save-hook launch --allow-compatible` 실행 시 x86 프로파일러 로드, `ModuleLoadFinished`, `RequestReJIT(hr=0x00000000)`, `ReJITState: token=0x060007BA state=request-accepted` 및 한글 창 기동을 확인했습니다.
+- 대화형 저장(`Ctrl+S` ON/OFF 대조)과 `export-hwp` 파일 접근 승인 응답은 비대화형 세션 제한(`GetForegroundWindow() == 0`)으로 자동 완주하지 못해 [수동 검증 체크리스트](../../MANUAL-VERIFICATION.md)에 남겼습니다.
+
 ## 런처 UI
 
 2026-11-26 게시본에서 ON과 OFF를 각각 선택하고 앱을 재시작해 설정 복원을 확인했습니다. OFF 상태에서 한글이 일반 실행됐고 한글이 열려 있는 동안 두 번째 실행은 차단됐습니다. ON 상태에서 실행한 한글에서 빈 문서를 저장하자 `check-save`가 HWP5 `5.1.1.0`과 `expected-output`을 반환했습니다. 같은 실행의 프로파일러 로그에서 ReJIT 컴파일 성공을 확인했습니다.

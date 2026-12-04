@@ -140,6 +140,17 @@ internal static class BuildInspectionTests
                     HwpBuildInspector.WithForcedHwpxCheck(withTarget, clean, hwp).ForcedHwpxCode is null &&
                     HwpBuildInspector.WithForcedHwpxCheck(compatible with { TargetToken = null, IsX86 = false }, clean, hwp).ForcedHwpxCode is null &&
                     HwpBuildInspector.WithForcedHwpxCheck(compatible with { TargetToken = null }, clean, hwp).ForcedHwpxCode is not null);
+
+                // 한글 2018 등은 HncOfficeModule100.dll처럼 버전 번호가 붙은 에디션 모듈을 쓴다.
+                string versionedDir = h.NewTempDir();
+                string versionedHwp = Path.Combine(versionedDir, "Hwp.exe");
+                string versionedModule = Path.Combine(versionedDir, "HncOfficeModule100.dll");
+                File.WriteAllBytes(versionedModule, System.Text.Encoding.ASCII.GetBytes("HncCertificationProxy IsTrialProduct"));
+                bool? cleanVersioned = HwpBuildInspector.DetectForcedHwpxCode(clean, versionedHwp);
+                File.WriteAllBytes(versionedModule, System.Text.Encoding.ASCII.GetBytes("HncCertificationProxy IsGovernmentProduct"));
+                bool? tracedVersioned = HwpBuildInspector.DetectForcedHwpxCode(clean, versionedHwp);
+                h.Check("forced HWPX: versioned edition modules like HncOfficeModule100.dll are detected",
+                    cleanVersioned == false && tracedVersioned == true);
             }
 
             // 실설치본: 한글 2024 초기 배포본(13.0.0.711)은 기관용 강제 변환 코드가 없다.
@@ -180,6 +191,24 @@ internal static class BuildInspectionTests
             else
             {
                 Console.WriteLine("  SKIP  inspect: Hangul 2024 13.0.0.4288 is not installed");
+            }
+
+            // 실설치본: 한글 2018(10.0.0.14945)은 Hwp.HwpFrame::ConvertToHwpxPath가 있으며 호환 판정을 통과한다.
+            const string hwp2018 = @"C:\Program Files (x86)\HNC\Office 2018\HOffice100\Bin\Hwp.exe";
+            if (File.Exists(hwp2018) && HwpBuildInspector.TryGetFileVersion(hwp2018) == "10.0.0.14945")
+            {
+                HwpBuildInfo real2018 = HwpBuildInspector.Inspect(hwp2018);
+                h.Check("inspect: installed Hangul 2018 10.0.0.14945 finds compatible target on HwpFrame",
+                    real2018.TargetType == "Hwp.HwpFrame" && real2018.HasCompatibleTarget &&
+                    real2018.TargetToken == 0x060007BA &&
+                    real2018.Mvid == new Guid("6162895f-bfd6-49f9-8f29-9083891a305e") &&
+                    real2018.TargetCalls.Contains("IsGovernmentProduct") &&
+                    real2018.TargetCalls.Contains("IsEducationProduct") &&
+                    real2018.TargetCalls.Contains("GetUniqueHwpxPath"));
+            }
+            else
+            {
+                Console.WriteLine("  SKIP  inspect: Hangul 2018 10.0.0.14945 is not installed");
             }
 
             h.Check("inspect: the 2022 type name is searched first and the 2024 type name is also searched",
