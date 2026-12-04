@@ -104,6 +104,112 @@ internal static class BuildInspectionTests
             h.Check("structure: managed build without the method is not hooked",
                 SaveHookLauncher.EvaluateStructure(compatible with { TargetToken = null }, "AA", true) is
                     { Reason: "target-not-found" });
+            h.Check("structure: build without the method or any forced-HWPX code opens normally without prompting",
+                SaveHookLauncher.EvaluateStructure(compatible with { TargetToken = null, ForcedHwpxCode = false }, "AA", true) is
+                    { Decision: HookDecision.RunWithoutHook, Reason: SaveHookLauncher.NoForcedHwpxReason } &&
+                SaveHookLauncher.DescribePlan(new LaunchPlan("hwp", false, SaveHookLauncher.NoForcedHwpxReason, null,
+                    SaveHookLauncher.ProfilerClsid, null, SaveHookLauncher.DefaultExpectedSha256,
+                    new Dictionary<string, string>())).Contains("환경 설정"));
+            h.Check("structure: missing method with forced-HWPX traces or unknown traces stays unsupported",
+                SaveHookLauncher.EvaluateStructure(compatible with { TargetToken = null, ForcedHwpxCode = true }, "AA", true) is
+                    { Reason: "target-not-found" } &&
+                SaveHookLauncher.EvaluateStructure(compatible with { TargetToken = null, ForcedHwpxCode = null }, "AA", true) is
+                    { Reason: "target-not-found" });
+
+            // 대상 메서드가 없을 때 Hwp.exe와 같은 폴더의 에디션 모듈까지 보고 강제 변환 흔적을 판단한다.
+            {
+                string dir = h.NewTempDir();
+                string hwp = Path.Combine(dir, "Hwp.exe");
+                string module = Path.Combine(dir, HwpBuildInspector.EditionModuleName);
+                byte[] clean = System.Text.Encoding.ASCII.GetBytes("MZ..HwpFrame..IsTrialProduct..");
+                byte[] traced = System.Text.Encoding.ASCII.GetBytes("MZ..HwpFrame..GetUniqueHwpxPath..");
+                bool? noModule = HwpBuildInspector.DetectForcedHwpxCode(clean, hwp);
+                File.WriteAllBytes(module, System.Text.Encoding.ASCII.GetBytes("HncCertificationProxy IsTrialProduct"));
+                bool? cleanModule = HwpBuildInspector.DetectForcedHwpxCode(clean, hwp);
+                bool? tracedImage = HwpBuildInspector.DetectForcedHwpxCode(traced, hwp);
+                File.WriteAllBytes(module, System.Text.Encoding.ASCII.GetBytes("HncCertificationProxy IsEducationProduct"));
+                bool? tracedModule = HwpBuildInspector.DetectForcedHwpxCode(clean, hwp);
+                h.Check("forced HWPX: missing edition module is unknown, clean is false, any trace is true",
+                    noModule is null && cleanModule == false && tracedImage == true && tracedModule == true);
+                h.Check("forced HWPX: marker at the very end and partial marker are handled",
+                    HwpBuildInspector.ContainsAnyMarker(System.Text.Encoding.ASCII.GetBytes("xxIsGovernmentProduct")) &&
+                    !HwpBuildInspector.ContainsAnyMarker(System.Text.Encoding.ASCII.GetBytes("xxIsGovernmentProduc")) &&
+                    !HwpBuildInspector.ContainsAnyMarker([]));
+                var withTarget = compatible with { TargetToken = 0x06000001 };
+                h.Check("forced HWPX: only builds without the target method are checked",
+                    HwpBuildInspector.WithForcedHwpxCheck(withTarget, clean, hwp).ForcedHwpxCode is null &&
+                    HwpBuildInspector.WithForcedHwpxCheck(compatible with { TargetToken = null, IsX86 = false }, clean, hwp).ForcedHwpxCode is null &&
+                    HwpBuildInspector.WithForcedHwpxCheck(compatible with { TargetToken = null }, clean, hwp).ForcedHwpxCode is not null);
+            }
+
+            // 실설치본: 한글 2024 초기 배포본(13.0.0.711)은 기관용 강제 변환 코드가 없다.
+            const string hwp2024 = @"C:\Program Files (x86)\HNC\Office 2024\HOffice130\Bin\Hwp.exe";
+            if (File.Exists(hwp2024) && HwpBuildInspector.TryGetFileVersion(hwp2024) == "13.0.0.711")
+            {
+                HwpBuildInfo build2024 = HwpBuildInspector.Inspect(hwp2024);
+                h.Check("inspect: installed Hangul 2024 13.0.0.711 has no forced-HWPX code",
+                    build2024 is { Kind: HwpBuildKind.Managed, IsX86: true, TargetToken: null, ForcedHwpxCode: false });
+                LaunchPlan plan2024 = SaveHookLauncher.CreatePlan(hwp2024, Environment.ProcessPath!, SaveHookLauncher.ProfilerClsid,
+                    ClrKind.NetFramework, SaveHookLauncher.DefaultExpectedSha256, allowCompatible: true);
+                h.Check("plan: installed Hangul 2024 13.0.0.711 opens normally without a normal-mode prompt",
+                    !plan2024.Hooked && plan2024.Reason == SaveHookLauncher.NoForcedHwpxReason &&
+                    !TransparentRunner.ShouldAskNormalMode(true, plan2024));
+            }
+            else
+            {
+                Console.WriteLine("  SKIP  inspect: Hangul 2024 13.0.0.711 is not installed");
+            }
+
+            // 실설치본: 한글 2024 13.0.0.4288(2026-11 업데이트)은 대상 메서드가 Hwp.HwpEditorFrame으로 옮겨졌다.
+            KnownHwpBuild? catalog4288 = HwpBuildCatalog.Verified.FirstOrDefault(build => build.FileVersion == "13.0.0.4288");
+            h.Check("catalog: Hangul 2024 13.0.0.4288 is verified with its HwpEditorFrame token",
+                catalog4288 is { TargetToken: 0x0600008D } && catalog4288.Mvid == new Guid("e2943e61-628f-44f5-ba85-699e36a2a293"));
+            if (File.Exists(hwp2024) && catalog4288 is not null &&
+                string.Equals(SaveHookLauncher.TryHashFile(hwp2024), catalog4288.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                HwpBuildInfo real4288 = HwpBuildInspector.Inspect(hwp2024);
+                h.Check("inspect: installed Hangul 2024 13.0.0.4288 finds the target on HwpEditorFrame",
+                    real4288.TargetType == "Hwp.HwpEditorFrame" && real4288.HasCompatibleTarget &&
+                    real4288.Mvid == catalog4288.Mvid && real4288.TargetToken == catalog4288.TargetToken);
+                LaunchPlan plan4288 = SaveHookLauncher.CreatePlan(hwp2024, Environment.ProcessPath!, SaveHookLauncher.ProfilerClsid,
+                    ClrKind.NetFramework, SaveHookLauncher.DefaultExpectedSha256);
+                h.Check("plan: installed Hangul 2024 13.0.0.4288 hooks in verified mode without opt-in",
+                    plan4288.Hooked && plan4288.Reason == "build-hash-match" && plan4288.TargetMode == TargetMode.Verified &&
+                    plan4288.ProfilerEnvironment[SaveHookLauncher.TargetTokenVariable] == "0x0600008D");
+            }
+            else
+            {
+                Console.WriteLine("  SKIP  inspect: Hangul 2024 13.0.0.4288 is not installed");
+            }
+
+            h.Check("inspect: the 2022 type name is searched first and the 2024 type name is also searched",
+                HwpBuildInspector.TargetTypeNames.SequenceEqual(["HwpFrame", "HwpEditorFrame"]));
+
+            // 런처 카탈로그와 프로파일러 Target.h가 같은 빌드·타입을 가리켜야 한다(어긋나면 verified 실행이 조용히 미적용된다).
+            string? targetHeader = null;
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null && targetHeader is null; dir = dir.Parent)
+            {
+                string candidate = Path.Combine(dir.FullName, "private", "save-hook", "profiler", "Target.h");
+                if (File.Exists(candidate)) targetHeader = candidate;
+            }
+            if (targetHeader is not null)
+            {
+                string header = File.ReadAllText(targetHeader).Replace(" ", "");
+                bool everyBuildListed = HwpBuildCatalog.Verified.All(build =>
+                {
+                    string[] parts = build.Mvid.ToString("D").ToUpperInvariant().Split('-');
+                    string mvid = $"{{{{0x{parts[0]},0x{parts[1]},0x{parts[2]},{{" +
+                        string.Join(",", Enumerable.Range(0, 8).Select(i =>
+                            "0x" + (parts[3] + parts[4]).Substring(i * 2, 2))) + $"}}}},0x{build.TargetToken:X8}}}";
+                    return header.Contains(mvid, StringComparison.OrdinalIgnoreCase);
+                });
+                bool typesListed = HwpBuildInspector.TargetTypeNames.All(name => header.Contains($"L\"{HwpBuildInspector.TargetTypeNamespace}.{name}\""));
+                h.Check("catalog: profiler Target.h lists every verified MVID/token and target type", everyBuildListed && typesListed);
+            }
+            else
+            {
+                Console.WriteLine("  SKIP  catalog: profiler/Target.h not found next to the test output");
+            }
             h.Check("structure: same signature without edition check and HWPX path is not hooked",
                 SaveHookLauncher.EvaluateStructure(compatible with { TargetCalls = ["IsNullOrEmpty", "EndsWith"] }, "AA", true) is
                     { Decision: HookDecision.RunWithoutHook, Reason: "target-semantics-differ" });
@@ -163,6 +269,10 @@ internal static class BuildInspectionTests
             catch (HangulStartingException) { }
             catch (HangulAlreadyRunningException) { otherInstallationRefused = true; }
             h.Check("transparent: another installation is refused even while it starts", otherInstallationRefused);
+            bool unhookedAllowed = true;
+            try { SaveHookLauncher.ValidateTransparentState(false, RunningHangulState.OtherInstallation, null); }
+            catch (HangulAlreadyRunningException) { unhookedAllowed = false; }
+            h.Check("transparent: a normal-mode launch is not refused for another installation", unhookedAllowed);
 
             {
                 var states = new Queue<RunningHangulState>([RunningHangulState.SomeUnhooked, RunningHangulState.Unknown, RunningHangulState.Pending]);

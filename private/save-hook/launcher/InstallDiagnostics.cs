@@ -143,12 +143,17 @@ internal static class InstallDiagnostics
                 ["x86"] = build.IsX86,
                 ["runtime"] = build.RuntimeVersion,
                 ["mvid"] = build.Mvid?.ToString(),
-                ["targetMethod"] = $"{HwpBuildInspector.TargetTypeNamespace}.{HwpBuildInspector.TargetTypeName}::{HwpBuildInspector.TargetMethodName}",
+                ["targetMethod"] = build.TargetType is string targetType
+                    ? $"{targetType}::{HwpBuildInspector.TargetMethodName}"
+                    : $"{HwpBuildInspector.TargetTypeNamespace}.{{{string.Join(",", HwpBuildInspector.TargetTypeNames)}}}::{HwpBuildInspector.TargetMethodName}",
                 ["targetToken"] = build.TargetToken is int targetToken ? $"0x{targetToken:X8}" : null,
                 ["verified"] = known is not null,
                 ["targetCalls"] = new JsonArray(build.TargetCalls.Select(call => (JsonNode?)JsonValue.Create(call)).ToArray()),
                 ["targetSemanticsMatch"] = build.TargetSemanticsMatch,
                 ["compatible"] = build.HasCompatibleTarget,
+                ["forcedHwpxCode"] = build.ForcedHwpxCode,
+                ["reason"] = known is not null ? "build-hash-match" :
+                    SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false).Reason,
                 ["error"] = build.Error,
             };
         }

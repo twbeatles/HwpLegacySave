@@ -66,10 +66,18 @@ public static class TransparentRunner
 
                 if (launch.Choices.Count > 0)
                 {
-                    (bool confirmed, string? selected) = interaction.ChooseInstallation(launch.Choices);
-                    if (!confirmed) return Ok();
-                    if (selected is string chosen) ops.WriteSelectedPath(chosen);
-                    else ops.WriteAutomaticPath();
+                    // 여러 문서를 한꺼번에 열면 런처마다 선택 창을 띄운다. 선택은 한 번에 하나만 받고,
+                    // 기다리는 동안 다른 런처가 경로를 저장했으면 창 없이 그 선택으로 다시 확인한다.
+                    bool proceed = await Task.Run(() => ops.WithChoiceLock(() =>
+                    {
+                        if (ops.HasPathPreference()) return true;
+                        (bool confirmed, string? selected) = interaction.ChooseInstallation(launch.Choices);
+                        if (!confirmed) return false;
+                        if (selected is string chosen) ops.WriteSelectedPath(chosen);
+                        else ops.WriteAutomaticPath();
+                        return true;
+                    }), cancellationToken).ConfigureAwait(false);
+                    if (!proceed) return Ok();
                     continue;
                 }
 
@@ -95,7 +103,8 @@ public static class TransparentRunner
             for (int attempt = 0; ; attempt++)
             {
                 RunningHangulState running = await ops.ReadSettledStateAsync(plan, cancellationToken).ConfigureAwait(false);
-                if (running == RunningHangulState.OtherInstallation)
+                // 후킹하지 않는 실행(OFF·미지원 빌드)은 다른 설치본이 떠 있어도 문서를 연다.
+                if (plan.Hooked && running == RunningHangulState.OtherInstallation)
                 {
                     return new TransparentResult(0, Title,
                         "선택한 경로와 다른 한글이 실행 중입니다.\n열린 문서를 저장하고 한글을 모두 닫은 뒤 다시 여세요.");
@@ -121,9 +130,7 @@ public static class TransparentRunner
                 RunningHangulState? approved = approvedUnverifiedState;
                 try
                 {
-                    result = await Task.Run(() =>
-                        UpdateTransaction.UseRuntimeFiles(baseDirectory,
-                            () => SaveHookLauncher.LaunchTransparent(plan, forwardedArgs, log, approved)),
+                    result = await Task.Run(() => ops.Launch(baseDirectory, plan, forwardedArgs, log, approved),
                         cancellationToken).ConfigureAwait(false);
                     break;
                 }
@@ -166,7 +173,9 @@ public static class TransparentRunner
     }
 
     /// <summary>HWP 저장 모드를 적용할 수 없어 일반 모드 확인이 필요하면 true.</summary>
-    public static bool ShouldAskNormalMode(bool useHook, LaunchPlan plan) => useHook && !plan.Hooked;
+    /// <remarks>강제 변환 코드가 없는 빌드는 일반 실행해도 HWPX로 바뀌지 않으므로 묻지 않는다.</remarks>
+    public static bool ShouldAskNormalMode(bool useHook, LaunchPlan plan) =>
+        useHook && !plan.Hooked && plan.Reason != SaveHookLauncher.NoForcedHwpxReason;
 
     /// <summary>이미 실행 중인 한글의 상태가 불확실해 확인이 필요하면 true.</summary>
     public static bool ShouldAskUnverified(LaunchPlan plan, RunningHangulState running,
@@ -219,8 +228,34 @@ internal sealed record TransparentOperations(
     Action<string> WriteSelectedPath,
     Action WriteAutomaticPath,
     Func<bool> ReadAutomaticPathEnabled,
-    Action<string?> TryWriteDetectedPath)
+    Action<string?> TryWriteDetectedPath,
+    Func<Func<bool>, bool> WithChoiceLock,
+    Func<bool> HasPathPreference,
+    Func<string, LaunchPlan, string[], string?, RunningHangulState?, TransparentLaunchResult> Launch)
 {
+    private const string ChoiceMutexName = @"Local\HwpSaveHook.InstallChoice";
+
+    /// <summary>
+    /// 설치 선택 창을 한 번에 하나만 띄운다. 같은 스레드에서 잡고 놓는다(뮤텍스는 스레드 소유).
+    /// 사용자가 창을 오래 열어 두면 기다리던 런처는 시한 뒤 잠금 없이 진행한다(최악이어도 선택 창이 하나 더 뜰 뿐이다).
+    /// </summary>
+    internal static bool RunWithChoiceLock(Func<bool> action, string mutexName = ChoiceMutexName, TimeSpan? timeout = null)
+    {
+        using var mutex = new Mutex(false, mutexName);
+        bool owns;
+        try { owns = mutex.WaitOne(timeout ?? TimeSpan.FromMinutes(5)); }
+        catch (AbandonedMutexException) { owns = true; }
+        try { return action(); }
+        finally { if (owns) mutex.ReleaseMutex(); }
+    }
+
+    /// <summary>직접 지정한 경로나 [자동 선택] 선호가 저장돼 있으면 true. 읽지 못하면 다시 확인하도록 true.</summary>
+    internal static bool ReadPathPreference()
+    {
+        try { return SaveHookSettings.ReadSelectedPathRaw() is not null || SaveHookSettings.ReadAutomaticPathEnabled(); }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { return true; }
+    }
+
     internal static TransparentOperations Default { get; } = new(
         ResolveLaunchAsync: outer => HwpInstallations.InspectWithTimeoutAsync(inspect =>
         {
@@ -246,7 +281,11 @@ internal sealed record TransparentOperations(
         WriteSelectedPath: path => SaveHookSettings.WriteSelectedPath(path),
         WriteAutomaticPath: () => SaveHookSettings.WriteAutomaticPath(),
         ReadAutomaticPathEnabled: () => SaveHookSettings.ReadAutomaticPathEnabled(),
-        TryWriteDetectedPath: path => SaveHookSettings.TryWriteDetectedPath(path));
+        TryWriteDetectedPath: path => SaveHookSettings.TryWriteDetectedPath(path),
+        WithChoiceLock: action => RunWithChoiceLock(action),
+        HasPathPreference: ReadPathPreference,
+        Launch: (baseDirectory, plan, arguments, log, approved) => UpdateTransaction.UseRuntimeFiles(baseDirectory,
+            () => SaveHookLauncher.LaunchTransparent(plan, arguments, log, approved)));
 }
 
 /// <summary>설치 경로 확인 결과. Choices가 비어 있지 않으면 사용자가 직접 고른다.</summary>

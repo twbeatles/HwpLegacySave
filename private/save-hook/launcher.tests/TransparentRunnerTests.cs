@@ -42,7 +42,11 @@ internal static class TransparentRunnerTests
 
     private static TransparentOperations Ops(
         Func<CancellationToken, Task<TransparentLaunchResolution>>? resolve = null,
-        Func<LaunchPlan, CancellationToken, Task<RunningHangulState>>? settled = null) =>
+        Func<LaunchPlan, CancellationToken, Task<RunningHangulState>>? settled = null,
+        Action? launched = null,
+        Func<Func<bool>, bool>? choiceLock = null,
+        Func<bool>? hasPreference = null,
+        Action<string>? writeSelected = null) =>
         new(
             ResolveLaunchAsync: resolve ?? (_ => Task.FromResult(new TransparentLaunchResolution(null, false, false, []))),
             ReadSettledStateAsync: settled ?? ((_, _) => Task.FromResult(RunningHangulState.None)),
@@ -51,10 +55,17 @@ internal static class TransparentRunnerTests
             RepairAssociation: () => { },
             NewRejitLogPath: () => Path.Combine(Path.GetTempPath(), "hwp-test.log"),
             DeleteRejitLog: _ => { },
-            WriteSelectedPath: _ => { },
+            WriteSelectedPath: writeSelected ?? (_ => { }),
             WriteAutomaticPath: () => { },
             ReadAutomaticPathEnabled: () => false,
-            TryWriteDetectedPath: _ => { });
+            TryWriteDetectedPath: _ => { },
+            WithChoiceLock: choiceLock ?? (action => action()),
+            HasPathPreference: hasPreference ?? (() => false),
+            Launch: (_, plan, _, _, _) =>
+            {
+                launched?.Invoke();
+                return new TransparentLaunchResult(Process.GetCurrentProcess(), plan.Hooked);
+            });
 
     public static async Task RunAsync(TestHarness h)
     {
@@ -64,6 +75,9 @@ internal static class TransparentRunnerTests
             !TransparentRunner.ShouldAskNormalMode(true, HookedPlan()));
         h.Check("transparent decision: hook disabled never asks normal mode",
             !TransparentRunner.ShouldAskNormalMode(false, UnhookedPlan()));
+
+        h.Check("transparent decision: a build without forced-HWPX code never asks normal mode",
+            !TransparentRunner.ShouldAskNormalMode(true, UnhookedPlan() with { Reason = SaveHookLauncher.NoForcedHwpxReason }));
 
         h.Check("transparent decision: running unhooked instance asks for confirmation",
             TransparentRunner.ShouldAskUnverified(HookedPlan(), RunningHangulState.SomeUnhooked, null));
@@ -113,6 +127,77 @@ internal static class TransparentRunnerTests
                 settled: (_, _) => Task.FromResult(RunningHangulState.OtherInstallation)));
         h.Check("transparent run: another installation exits quietly with a notice",
             other.ExitCode == 0 && other.NoticeMessage is not null && other.NoticeMessage.Contains("다른 한글"));
+
+        // 감사 ISSUE-001: 후킹하지 않는 실행(OFF)은 다른 설치본이 떠 있어도 문서를 연다.
+        int offLaunches = 0;
+        TransparentResult offOther = await TransparentRunner.RunAsync([], Path.GetTempPath(), stub,
+            Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(UnhookedPlan(), false, false, [])),
+                settled: (_, _) => Task.FromResult(RunningHangulState.OtherInstallation),
+                launched: () => offLaunches++));
+        h.Check("transparent run: hook OFF opens the document even with another installation running",
+            offOther.ExitCode == 0 && offOther.NoticeMessage is null && offLaunches == 1);
+
+        int normalLaunches = 0;
+        TransparentResult normalOther = await TransparentRunner.RunAsync([], Path.GetTempPath(),
+            new StubInteraction { NormalMode = _ => true },
+            Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(UnhookedPlan(), true, false, [])),
+                settled: (_, _) => Task.FromResult(RunningHangulState.OtherInstallation),
+                launched: () => normalLaunches++));
+        h.Check("transparent run: an accepted normal-mode fallback also opens beside another installation",
+            normalOther.ExitCode == 0 && normalOther.NoticeMessage is null && normalLaunches == 1);
+
+        int hookedLaunches = 0;
+        TransparentResult hookedOther = await TransparentRunner.RunAsync([], Path.GetTempPath(), stub,
+            Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(HookedPlan(), true, false, [])),
+                settled: (_, _) => Task.FromResult(RunningHangulState.OtherInstallation),
+                launched: () => hookedLaunches++));
+        h.Check("transparent run: a hooked plan still refuses another installation without launching",
+            hookedOther.NoticeMessage is not null && hookedLaunches == 0);
+
+        // 감사 갭: 동시에 연 문서마다 설치 선택 창이 뜨지 않게 한다.
+        {
+            int chooses = 0, resolves = 0, lockUses = 0, writes = 0;
+            var chooser = new StubInteraction { Choose = _ => { chooses++; return (true, @"C:\a\Hwp.exe"); } };
+            TransparentOperations ChoiceOps(Func<bool> hasPreference) => Ops(
+                resolve: _ => Task.FromResult(resolves++ == 0
+                    ? new TransparentLaunchResolution(null, false, false, [@"C:\a\Hwp.exe", @"C:\b\Hwp.exe"])
+                    : new TransparentLaunchResolution(null, false, false, [])),
+                choiceLock: action => { lockUses++; return action(); },
+                hasPreference: hasPreference,
+                writeSelected: _ => writes++);
+
+            await TransparentRunner.RunAsync([], Path.GetTempPath(), chooser, ChoiceOps(() => false));
+            h.Check("transparent run: the installation choice is asked under the choice lock",
+                lockUses == 1 && chooses == 1 && writes == 1 && resolves == 2);
+
+            chooses = 0; resolves = 0; lockUses = 0; writes = 0;
+            await TransparentRunner.RunAsync([], Path.GetTempPath(), chooser, ChoiceOps(() => true));
+            h.Check("transparent run: a choice saved by another launcher skips the dialog",
+                lockUses == 1 && chooses == 0 && writes == 0 && resolves == 2);
+        }
+
+        {
+            string name = @"Local\HwpSaveHook.Test.Choice." + Guid.NewGuid().ToString("N");
+            using var held = new Barrier(2);
+            using var release = new ManualResetEventSlim();
+            var holder = new Thread(() => TransparentOperations.RunWithChoiceLock(() =>
+            {
+                held.SignalAndWait();
+                release.Wait(TimeSpan.FromSeconds(10));
+                return true;
+            }, name));
+            holder.Start();
+            held.SignalAndWait();
+            var waited = Stopwatch.StartNew();
+            bool ran = TransparentOperations.RunWithChoiceLock(() => true, name, TimeSpan.FromMilliseconds(300));
+            release.Set();
+            holder.Join();
+            h.Check("choice lock: a busy lock waits, then proceeds after its timeout",
+                ran && waited.ElapsedMilliseconds >= 250);
+            bool sequential = TransparentOperations.RunWithChoiceLock(() => true, name, TimeSpan.FromSeconds(1)) &&
+                              TransparentOperations.RunWithChoiceLock(() => true, name, TimeSpan.FromSeconds(1));
+            h.Check("choice lock: it is released after each use", sequential);
+        }
 
         var refuseNormal = new StubInteraction { NormalMode = _ => false };
         TransparentResult declined = await TransparentRunner.RunAsync([], Path.GetTempPath(), refuseNormal,

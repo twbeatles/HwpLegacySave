@@ -497,10 +497,11 @@ public static class WindowsIntegration
             }
             else if (alreadyWrapped && backupIndex < 0)
             {
-                // 백업 유실 감사 갭: 이미 감싸져 있는데 되돌리기 정보가 없으면(파일 삭제 등),
-                // 기계 등록값을 원본으로 간주해 기록한다. 이후 해제는 키 삭제 대신 이 값을 복원한다.
-                // 기계값도 없으면 null로 기록해 기존 정리 동작(키 삭제 후 시스템 기본값 폴백)을 유지한다.
-                backup.Add(new AssociationBackup(progId, ReadMachineCommand(progId), false));
+                // 이미 감싸져 있는데 되돌리기 정보가 없으면(파일 삭제 등) 연동 표식과 항목만 다시 만든다.
+                // 감싸기 전 사용자(HKCU) 값은 알 수 없으므로 원본을 null로 기록한다. 해제하면 키를 지워
+                // 시스템(HKLM) 기본값으로 돌아간다. HKLM 명령 사본을 HKCU에 고정하면 한글 재설치·경로 변경 뒤
+                // 사본이 옛 실행 파일을 가리켜 더블클릭이 실패한다. 래퍼 명령은 아래에서 기계값으로 만든다.
+                backup.Add(new AssociationBackup(progId, null, false));
                 WriteAssociationBackup(backupFile, backup);
                 backupWritten = true;
             }

@@ -230,11 +230,14 @@ internal static class IntegrationTests
                 File.Delete(backupFile);
                 WindowsIntegration.EnableFileAssociation(launcherExe, settingsDir, testRegistryRoot, testProgId, hasExistingSystemMapping: true);
                 h.Check("assoc: re-enabling without a backup re-records the entry",
-                    WindowsIntegration.ReadAssociationBackup(backupFile).Count == 1 &&
+                    WindowsIntegration.ReadAssociationBackup(backupFile) is [{ PreviousCommand: null }] &&
                     WindowsIntegration.GetFileAssociationStatus(launcherExe, testRegistryRoot, testProgId) == IntegrationStatus.Enabled);
                 WindowsIntegration.DisableFileAssociation(settingsDir, testRegistryRoot, testProgId);
                 h.Check("assoc: disabling after backup loss cleans up without crashing",
                     WindowsIntegration.GetFileAssociationStatus(launcherExe, testRegistryRoot, testProgId) == IntegrationStatus.Disabled);
+                using (var command = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(commandPath))
+                    h.Check("assoc: disabling after backup loss leaves no pinned command (falls back to the system default)",
+                        command?.GetValue(null) is null);
 
                 // 명령 판별
                 h.Check("assoc: recognizes Hangul open commands",

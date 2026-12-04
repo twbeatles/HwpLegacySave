@@ -35,6 +35,9 @@ public sealed record HwpBuildInfo(
     /// <summary>대상 메서드 본문이 호출하는 메서드 이름(중복 제거, 등장 순서).</summary>
     public IReadOnlyList<string> TargetCalls { get; init; } = [];
 
+    /// <summary>대상 메서드를 찾은 타입(예: Hwp.HwpEditorFrame). 찾지 못했으면 null.</summary>
+    public string? TargetType { get; init; }
+
     /// <summary>
     /// 메서드 본문이 한글 2022와 같은 의미(에디션을 확인한 뒤에만 경로를 HWPX로 바꿈)로 보이는지.
     /// 에디션 판정(IsGovernmentProduct 또는 IsEducationProduct)이 GetUniqueHwpxPath보다 먼저 호출되어야 한다.
@@ -45,6 +48,12 @@ public sealed record HwpBuildInfo(
     public bool HasTargetMethod => Kind == HwpBuildKind.Managed && IsX86 && TargetToken is not null;
 
     public bool HasCompatibleTarget => HasTargetMethod && TargetSemanticsMatch;
+
+    /// <summary>
+    /// 대상 메서드가 없는 x86 관리 빌드에서만 채운다. 기관용 HWPX 강제 저장 코드의 흔적이 있으면 true,
+    /// Hwp.exe와 에디션 모듈을 모두 읽었는데 없으면 false, 판단할 수 없으면 null.
+    /// </summary>
+    public bool? ForcedHwpxCode { get; init; }
 }
 
 /// <summary>
@@ -55,6 +64,12 @@ public static class HwpBuildInspector
 {
     public const string TargetTypeNamespace = "Hwp";
     public const string TargetTypeName = "HwpFrame";
+
+    /// <summary>
+    /// 대상 메서드를 찾을 타입 후보. 한글 2022는 HwpFrame, 한글 2024 13.0.0.4288은 HwpEditorFrame에 있다.
+    /// profiler/Target.h의 TARGET_TYPE_NAMES와 같은 목록을 유지한다. 두 곳 이상에서 찾으면 모호하므로 대상 없음으로 본다.
+    /// </summary>
+    public static IReadOnlyList<string> TargetTypeNames { get; } = [TargetTypeName, "HwpEditorFrame"];
     public const string TargetMethodName = "ConvertToHwpxPath";
 
     /// <summary>instance bool (ref string, ref string)</summary>
@@ -121,7 +136,7 @@ public static class HwpBuildInspector
             return Fail(error.Message);
         }
 
-        HwpBuildInfo result = InspectImage(image);
+        HwpBuildInfo result = WithForcedHwpxCheck(InspectImage(image), image, path);
         return result with { FileVersion = fileVersion, ProductName = DescribeProduct(fileVersion) };
 
         HwpBuildInfo Fail(string reason) =>
@@ -148,6 +163,70 @@ public static class HwpBuildInspector
             > 13 => $"한글 (버전 {major})",
             _ => null,
         };
+    }
+
+    /// <summary>기관용 HWPX 강제 저장 코드가 쓰는 메서드 이름. 한글 2022는 Hwp.exe와 HncOfficeModule.dll에 있다.</summary>
+    internal static readonly string[] ForcedHwpxMarkers =
+        ["ConvertToHwpxPath", "GetUniqueHwpxPath", "IsEducationProduct", "IsGovernmentProduct"];
+
+    /// <summary>한글 2022에서 에디션(교육·공공기관용) 판정 메서드를 제공하는 어셈블리. Hwp.exe와 같은 폴더에 있다.</summary>
+    internal const string EditionModuleName = "HncOfficeModule.dll";
+
+    private const long MaxModuleBytes = 64L * 1024 * 1024;
+
+    /// <summary>
+    /// 대상 메서드가 없는 x86 관리 빌드에만 <see cref="HwpBuildInfo.ForcedHwpxCode"/>를 채운다.
+    /// 대상 메서드가 있거나 후킹할 수 없는 빌드는 기존 판정이 우선하므로 읽지 않는다.
+    /// </summary>
+    internal static HwpBuildInfo WithForcedHwpxCheck(HwpBuildInfo build, byte[] image, string hwpPath) =>
+        build.Kind == HwpBuildKind.Managed && build.IsX86 && build.TargetToken is null
+            ? build with { ForcedHwpxCode = DetectForcedHwpxCode(image, hwpPath) }
+            : build;
+
+    /// <summary>
+    /// 대상 메서드를 찾지 못한 빌드에 기관용 HWPX 강제 저장 코드가 있는지 메서드 이름으로 추정한다.
+    /// 예: 한글 2024 13.0.0.711에는 ConvertToHwpxPath도 에디션 판정도 없어 강제 변환이 일어나지 않는다.
+    /// 이름이 Hwp.exe나 에디션 모듈 어디에든 있으면 true(다른 곳으로 옮겨졌을 수 있다)를 돌려준다.
+    /// 에디션 모듈이 없거나 읽지 못하면 판단을 보류한다(null).
+    /// </summary>
+    internal static bool? DetectForcedHwpxCode(byte[] image, string hwpPath)
+    {
+        if (ContainsAnyMarker(image)) return true;
+        string? directory = Path.GetDirectoryName(hwpPath);
+        if (string.IsNullOrEmpty(directory)) return null;
+        byte[]? module;
+        try
+        {
+            var info = new FileInfo(Path.Combine(directory, EditionModuleName));
+            if (!info.Exists || info.Length > MaxModuleBytes) return null;
+            module = File.ReadAllBytes(info.FullName);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+        return ContainsAnyMarker(module);
+    }
+
+    internal static bool ContainsAnyMarker(byte[] data)
+    {
+        foreach (string marker in ForcedHwpxMarkers)
+        {
+            if (IndexOf(data, Encoding.ASCII.GetBytes(marker)) >= 0) return true;
+        }
+        return false;
+    }
+
+    private static int IndexOf(byte[] data, byte[] pattern)
+    {
+        int last = data.Length - pattern.Length;
+        for (int i = Array.IndexOf(data, pattern[0]); i >= 0 && i <= last; i = Array.IndexOf(data, pattern[0], i + 1))
+        {
+            int j = 1;
+            while (j < pattern.Length && data[i + j] == pattern[j]) j++;
+            if (j == pattern.Length) return i;
+        }
+        return -1;
     }
 
     internal static HwpBuildInfo InspectImage(byte[] image)
@@ -386,11 +465,14 @@ public static class HwpBuildInspector
 
         int? token = null;
         List<string> targetCalls = [];
+        string? targetType = null;
+        int matches = 0;
         int methodListOffset = 4 + (2 * stringIndex) + Coded(2, TypeDef, TypeRef, TypeSpec) + fieldIndex;
-        for (uint type = 0; type < rows[TypeDef] && token is null; type++)
+        for (uint type = 0; type < rows[TypeDef]; type++)
         {
             int row = typeDefTable + checked((int)(type * typeDefRow));
-            if (ReadString(Index(row + 4, stringIndex)) != TargetTypeName ||
+            string typeName = ReadString(Index(row + 4, stringIndex));
+            if (!TargetTypeNames.Contains(typeName) ||
                 ReadString(Index(row + 4 + stringIndex, stringIndex)) != TargetTypeNamespace)
             {
                 continue;
@@ -407,13 +489,24 @@ public static class HwpBuildInspector
                 if (!ReadBlob(Index(methodRowOffset + 8 + stringIndex, blobIndex)).SequenceEqual(TargetSignature)) continue;
                 token = unchecked((int)(0x06000000u | method));
                 targetCalls = CallsOf(pe.U32(methodRowOffset));
+                targetType = $"{TargetTypeNamespace}.{typeName}";
+                matches++;
                 break;
             }
+        }
+
+        if (matches > 1)
+        {
+            // 여러 타입에 같은 메서드가 있으면 어느 쪽이 저장 경로인지 정적으로 정할 수 없다. 프로파일러도 적용하지 않는다.
+            token = null;
+            targetCalls = [];
+            targetType = null;
         }
 
         return new(HwpBuildKind.Managed, null, null, isX86 && requires32Bit, mvid, runtime, token, null)
         {
             TargetCalls = targetCalls,
+            TargetType = targetType,
         };
     }
 

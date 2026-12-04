@@ -1,6 +1,11 @@
 # 한글 버전별 호환성
 
-2026년 11월 29일 기준 자동 저장 유지와 HWPX 내보내기를 실기 검증한 빌드는 **한글 2022 교육기관용 `12.0.0.4645` x86**입니다.
+자동 저장 유지와 HWPX 내보내기를 실기 검증한 빌드는 다음 두 개입니다.
+
+- **한글 2022 교육기관용 `12.0.0.4645` x86** (2026년 11월 29일)
+- **한글 2024 기관용 `13.0.0.4288` x86** (2026년 12월 4일, 2026-11 업데이트 빌드). 대상 메서드가 `Hwp.HwpEditorFrame`으로 옮겨진 빌드입니다. [아래 절](#한글-2024-13004288-실설치본-검증)을 참고하세요.
+
+같은 PC에서 업데이트 전 **한글 2024 `13.0.0.711`**도 확인했습니다. 이 빌드에는 기관용 HWPX 강제 저장 코드가 없어 런처가 일반 모드로 엽니다. [아래 절](#한글-2024-1300711-실설치본-확인)을 참고하세요.
 
 ## 요약
 
@@ -10,7 +15,9 @@
 | 교육기관용 2022 `12.0.0.4645` | 일반 실행에서 로컬 HWP 저장이 HWPX로 전환됨 | 자동 저장 유지 실기 검증 |
 | 공공기관용 2022 | 검증한 교육기관용 바이너리에 공공기관 판정 분기도 있음 | 공공기관용 설치본의 빌드와 실제 저장 결과 확인 필요 |
 | 공공기관용 2018·2020·2024 (2026-11 업데이트 이후) | HWPX가 저장됐다면 **[HWPX를 HWP로…]** 시도 | 자동 저장 유지는 구조가 맞을 때 실험 모드로 시도 |
-| 교육기관용 2024 | HWPX가 저장됐다면 **[HWPX를 HWP로…]** 시도 | 자동 저장 유지는 구조가 맞을 때 실험 모드로 시도 |
+| 2024 `13.0.0.711` (업데이트 전) | 기관용 강제 전환 코드 없음. [환경 설정] → [파일]에서 HWP 선택 | 필요 없음(런처는 확인 없이 일반 모드로 엶) |
+| 기관용 2024 `13.0.0.4288` (2026-11 업데이트) | 일반 실행에서 로컬 HWP 저장이 HWPX로 전환됨 | 자동 저장 유지 실기 검증 |
+| 기관용 2024의 다른 업데이트 빌드 | HWPX가 저장됐다면 **[HWPX를 HWP로…]** 시도 | 자동 저장 유지는 구조가 맞을 때 실험 모드로 시도 |
 
 공공기관·교육기관에서는 HWPX 사용이 기관·정부 정책일 수 있습니다. 먼저 소속 기관의 문서 정책을 확인하세요.
 
@@ -19,7 +26,7 @@
 - **일반판 설정:** 한컴 FAQ는 [도구] → [환경 설정] → [파일] 탭의 "다음 형식으로 파일 저장"에서 HWP/HWPX를 고를 수 있다고 안내합니다. 새로 설치하면 기본값은 HWPX입니다. 기존 설치본은 업데이트 뒤에도 HWP가 기본이고 HWPX 권고 메시지가 표시됩니다. 자동 변환은 하지 않는다고 설명합니다. [한컴 FAQ 2784](https://www.hancom.com/support/faqCenter/faq/detail/2784)
 - **2021년 패치**는 2014 VP·NEO·2018·2020의 신규 설치에서 HWPX를 기본으로 제시했습니다. HWP도 선택할 수 있다고 안내합니다. 2024 도움말에도 HWP/HWPX 기본 형식 선택이 있습니다. [한컴 2021년 정기 패치 공지](https://www.hancom.com/news/notice/detail/10924?type=notice) [한글 2024 파일 환경 설정](https://help.hancom.com/hoffice130/ko-KR/Hwp/file/options/options%28file%29.htm)
 - **2026년 11월 공공기관용 전환:** 한컴은 공공기관용 '한글'에 HWPX 기본 저장을 적용한다고 발표했습니다. 2018부터 시작해 2020·2022·2024와 최신 버전까지 2026년 11월 26일까지 순차 업데이트하며, 업데이트 뒤에는 별도 설정 없이 새 문서가 HWPX로 저장됩니다. HWP 문서 일괄 변환기도 함께 공급합니다. 기사들은 HWP 선택이 계속 가능한지, 교육기관용도 대상인지는 다루지 않았습니다. [아이뉴스24](https://m.inews24.com/v/2029648), [테크월드](https://www.epnc.co.kr/news/articleView.html?idxno=410224), [콕스뉴스](https://www.coxnews.co.kr/news/articleView.html?idxno=6918)
-- **2024의 구성:** 한컴 오류 FAQ는 2024 설치에 .NET Framework가 필요하다고 안내합니다. `Office 2024\HOffice130\Bin\HncOfficeModule.dll`도 언급합니다. 이 DLL은 2022 `Hwp.exe`가 에디션 판정에 쓰는 어셈블리와 이름이 같습니다. 2024 `Hwp.exe`도 같은 구조일 가능성이 있지만 아직 확인하지 않았습니다. [한컴 FAQ 3285](https://m.hancom.com/support/faqCenter/faq/detail/3285)
+- **2024의 구성:** 한컴 오류 FAQ는 2024 설치에 .NET Framework가 필요하다고 안내합니다. `Office 2024\HOffice130\Bin\HncOfficeModule.dll`도 언급합니다. 이 DLL은 2022 `Hwp.exe`가 에디션 판정에 쓰는 어셈블리와 이름이 같습니다. 2024 `13.0.0.711` 설치본에서 확인해 보니 이 DLL에는 에디션 판정 메서드(`IsEducationProduct`·`IsGovernmentProduct`)가 없었습니다. [한컴 FAQ 3285](https://m.hancom.com/support/faqCenter/faq/detail/3285)
 
 한컴의 2026년 11월 업데이트 안내에는 다음 한글 빌드의 HWPX 저장 개선이 명시돼 있습니다. 이 환경에서 한컴 다운로드 센터의 패치 파일 URL은 오류 페이지로 연결됐습니다. 2018·2020·2024의 바이너리와 에디션별 실제 저장 동작은 확인이 필요합니다.
 
@@ -87,7 +94,7 @@ DoSaveDocument
 
 1. `Hwp.exe`에 CLR 헤더가 있다(.NET 어셈블리).
 2. x86 전용(`32BITREQUIRED`)이다. 프로파일러 DLL이 x86입니다.
-3. `Hwp.HwpFrame`에 `instance bool ConvertToHwpxPath(string&, string&)`가 있다.
+3. `Hwp.HwpFrame` 또는 `Hwp.HwpEditorFrame`(2024 `13.0.0.4288`) 중 정확히 한 곳에 `instance bool ConvertToHwpxPath(string&, string&)`가 있다. 두 곳에 모두 있으면 어느 쪽이 저장 경로인지 정할 수 없어 적용하지 않는다.
 4. 그 메서드가 위와 같은 의미다(에디션 조건에서만 경로를 HWPX로 바꾼다).
 
 1~3번은 런처가 자동으로 확인합니다. 4번은 **IL 지문**으로 정적으로 좁힙니다. 메서드 본문의 호출 대상에 에디션 판정(`IsGovernmentProduct` 또는 `IsEducationProduct`)과 `GetUniqueHwpxPath`가 모두 있어야 합니다. 없으면 `target-semantics-differ`로 적용하지 않습니다. IL 지문이 맞아도 저장 결과는 실기 시험으로 확인해야 합니다.
@@ -100,11 +107,60 @@ DoSaveDocument
 | 2020 `11.0.0.9172` | 공식 패치의 HWPX 저장 개선 확인 | `HOffice110` 경로 재현 | 실설치본 필요 |
 | 2022 교육기관용 `12.0.0.4645` | .NET WPF x86, `ConvertToHwpxPath` 확인 | 실설치본 | 저장 유지 및 내보내기 검증 |
 | 2022 공공기관용 및 다른 빌드 | 교육기관용 바이너리에 공공기관 조건이 포함됨 | `HOffice120` 경로 | 에디션별 실설치본 필요 |
-| 2024 `13.0.0.4288` | 공식 패치의 HWPX 저장 개선 확인. `Hwp.exe` 구현 확인 필요 | `HOffice130`·`WindowsDesktopOffice` 경로 재현 | 실설치본 필요. 제보 오류의 원인 미확인 |
+| 2024 `13.0.0.711` (초기 배포본) | .NET WPF x86. `ConvertToHwpxPath`·에디션 판정 없음 → `no-forced-hwpx` | 실설치본(2022와 함께 설치) | 내보내기 검증. 저장 유지는 필요 없음 |
+| 2024 기관용 `13.0.0.4288` | .NET WPF x86, `Hwp.HwpEditorFrame::ConvertToHwpxPath` 확인. IL 지문 2022와 같음 | 실설치본(2022와 함께 설치) | 저장 유지 및 내보내기 검증 |
 
 2026년 11월 29일에 2022 교육기관용의 실제 편집 저장을 다시 비교했습니다. ON에서는 편집 내용이 기존 HWP 5 파일에 기록됐고 같은 실행의 로그에서 ReJIT 적용과 컴파일 성공이 확인됐습니다. OFF에서는 원래 HWP의 SHA-256이 유지됐고 별도 HWPX가 만들어졌습니다. ON에서 기존 HWPX를 편집해 저장했을 때는 HWPX 형식이 유지됐습니다. 시험 전후 `Hwp.exe`의 SHA-256도 같았습니다. 한글 두 문단과 굵은 글씨가 포함된 HWPX는 내보낸 HWP와 각각 다시 열어 본문과 굵은 서식이 유지되는 것을 확인했습니다.
 
 한컴 업데이트로 `Hwp.exe`의 SHA-256이 바뀌면 런처가 새 바이너리의 구조를 다시 검사합니다. 실험 모드는 위 네 조건을 충족한 빌드에서 시도할 수 있습니다. 업데이트 뒤에는 `inspect`로 다시 확인하세요.
+
+## 한글 2024 13.0.0.711 실설치본 확인
+
+2026년 12월 4일에 `C:\Program Files (x86)\HNC\Office 2024\HOffice130\Bin\Hwp.exe`를 읽기 전용으로 확인했습니다. 같은 PC에 한글 2022 교육기관용도 설치되어 있습니다.
+
+| 항목 | 값 |
+|---|---|
+| 파일 버전 | `13.0.0.711` (파일 날짜 2023-11-06, 2026-11 업데이트 전) |
+| SHA-256 | `C4704AF9EDEF6E900691370BE145F9AC5F6A5BB443F32D746EC0159050296CF9` |
+| 구조 | .NET Framework 4 (`v4.0.30319`) x86, MVID `66be56ab-4608-48c8-bb43-66a3c4f3b660` |
+| `Hwp.HwpFrame::ConvertToHwpxPath` | 없음 |
+| `GetUniqueHwpxPath`·`IsEducationProduct`·`IsGovernmentProduct` | `Hwp.exe`, `HncOfficeModule.dll`, 같은 폴더의 다른 실행 파일·DLL 어디에도 없음 |
+| `list` 판정 | `no-forced-hwpx`. 자동 선택은 검증 빌드인 2022 |
+| 오토메이션 등록 | 2024 설치 후 `HWPFrame.HwpObject`가 2024 `Hwp.exe`를 가리킴 |
+
+정리하면 이 빌드에는 2022 교육기관용처럼 [다른 이름으로 저장]에서 HWP를 골라도 HWPX로 바꾸는 분기가 없습니다. 저장 형식은 한글의 기본 저장 형식 설정을 따릅니다. 한컴 안내대로 새로 설치하면 기본값이 HWPX일 수 있으니 [도구] → [환경 설정] → [파일]에서 HWP를 고르세요.
+
+**오토메이션 내보내기:** 2024 오토메이션으로 두 문단짜리 HWPX를 만든 뒤 `hwp-save-hook export-hwp`로 변환했습니다. 3.1초 걸렸고, 런처의 HWP 5 서명·`DocInfo` 검사를 통과했습니다. 결과 HWP를 다시 열었을 때 두 문단의 본문이 그대로였습니다. 내보내기 뒤 한글 프로세스는 남지 않았습니다.
+
+**확인하지 못한 것:** 한글 2024 창에서 실제로 편집하고 저장한 결과(UI 저장 경로)는 이 빌드에서 확인하지 않았습니다. 같은 설치본을 `13.0.0.4288`로 업데이트한 뒤의 결과는 다음 절에 있습니다.
+
+## 한글 2024 13.0.0.4288 실설치본 검증
+
+2026년 12월 4일에 위 2024 설치본을 한컴 최신 패치로 업데이트한 뒤 다시 확인했습니다. 업데이트 직후 런처(수정 전)는 이 빌드를 `target-not-found`로 판정했습니다. 앞 절의 강제 변환 흔적 검사가 `forcedHwpxCode: true`를 내 일반 실행 확인 창은 유지됐습니다.
+
+| 항목 | 값 |
+|---|---|
+| 파일 버전 | `13.0.0.4288` |
+| SHA-256 | `9F2C3A45081AD3738FF20777D755ABF22EEA1AD2139AB9CC7678516151352E49` |
+| 구조 | .NET Framework 4 (`v4.0.30319`) x86, MVID `e2943e61-628f-44f5-ba85-699e36a2a293` |
+| 대상 메서드 | `Hwp.HwpEditorFrame::ConvertToHwpxPath`, 토큰 `0x0600008D`, 시그니처 `20 02 02 10 0E 10 0E` (2022와 같음) |
+| 호출 순서(IL 지문) | `IsNullOrEmpty` → `EndsWith` → `Equals` → `IsVfsFile` → `Uri.TryCreate` → `get_IsFile` → `HncCertificationProxy` 생성 → `IsGovernmentProduct` → `IsEducationProduct` → `GetUniqueHwpxPath` (2022와 같음) |
+| 저장 흐름 | `HwpEditorFrame::DoSaveDocument`·`DoSaveActiveDocument`가 이 메서드를 부르고, 전환되면 `ShowHwpxConvertedMessage`를 띄움 |
+| `Hwp.HwpFrame::ConvertToHwpxPath` | 없음 (2022 위치에서 옮겨짐) |
+
+**런처 수정:** 판정기(`HwpBuildInspector.TargetTypeNames`)와 프로파일러(`Target.h`의 `TARGET_TYPE_NAMES`)가 `Hwp.HwpFrame`과 `Hwp.HwpEditorFrame`을 모두 찾습니다. 두 곳 모두에 있으면 적용하지 않습니다. 이 빌드의 SHA-256·MVID·토큰을 `HwpBuildCatalog.Verified`와 `VERIFIED_TARGETS`에 추가해 실험 스위치 없이 verified 모드로 적용합니다.
+
+**실기 시험** (시험 파일은 임시 폴더의 사본, `Hwp.exe` SHA-256은 시험 전후 동일)
+
+| 시험 | 결과 |
+|---|---|
+| ON(compatible 모드, 카탈로그 추가 전): 기존 HWP 5 문서를 편집하고 Ctrl+S | 로그 `request-accepted` → `il-installed` → `compiled`. 같은 `.hwp`에 저장되고(13,312 → 25,088바이트) CFB·`HWP Document File` 서명 유지. `.hwpx` 생성 없음, 전환 안내 없음 |
+| OFF(후킹 없음): 같은 문서 사본을 편집하고 Ctrl+S | "현재 문서(*.hwp)를 개방형 문서 형식(*.hwpx)으로 저장했습니다" 안내. 원본 `.hwp`의 SHA-256 유지, 별도 `.hwpx` 생성 → 이 설치본은 강제 전환 대상 에디션 |
+| ON: 기존 HWPX 문서를 편집하고 Ctrl+S | `.hwpx`에 그대로 저장되고 HWPX 구조 유지. 로그 `compiled` |
+| ON(verified 모드, 카탈로그 추가 후) | `build-hash-match`, 로그 `mode=verified`, `ModuleLoadFinished: verified target module`, `request-accepted` |
+| 오토메이션 내보내기 | `HWPFrame.HwpObject`가 `13.0.0.4288`을 가리킴. `export-hwp` 3초, 다시 열어 두 문단 본문 일치 |
+
+에디션 표기(교육기관용·공공기관용)는 바이너리에서 읽지 않았습니다. OFF에서 강제 전환이 일어났으므로 둘 중 하나이며, 카탈로그에는 "한글 2024 기관용"으로 적었습니다. 새 문서 첫 저장과 서식이 많은 문서의 저장은 아직 시험하지 않았습니다(`docs/MANUAL-VERIFICATION.md` §1).
 
 ## 런처의 판정 단계
 
@@ -114,7 +170,8 @@ DoSaveDocument
 | `compatible-needs-opt-in` | 검증 목록에 없는 빌드의 시그니처와 IL 지문 일치 | 사용자가 **검증되지 않은 한글 버전에도 시도**를 켜야 적용 |
 | `compatible-signature` | 위 설정을 켠 상태 | 적용(compatible, 실험) |
 | `native-build-unsupported` | `Hwp.exe`가 .NET이 아님 | 불가 |
-| `target-not-found` | .NET이지만 대상 메서드가 없거나 x86 전용이 아님 | 불가 |
+| `no-forced-hwpx` | x86 .NET이고 대상 메서드가 없으며, `Hwp.exe`와 같은 폴더의 `HncOfficeModule.dll` 어디에도 HWPX 전환·에디션 판정 이름이 없음 | 필요 없음. HWP 저장 유지가 ON이어도 확인 없이 일반 실행 |
+| `target-not-found` | .NET이지만 대상 메서드가 없음. HWPX 전환 코드의 흔적이 있거나 에디션 모듈을 읽지 못해 판단할 수 없음 | 불가 |
 | `target-semantics-differ` | 이름·시그니처는 같지만 IL 지문(에디션 판정·HWPX 경로 생성)이 다름 | 불가 |
 
 프로파일러도 같은 판정을 한 번 더 합니다.

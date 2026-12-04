@@ -447,16 +447,29 @@ private:
         }
 
         GUID mvid{};
-        mdTypeDef type = mdTypeDefNil;
         mdMethodDef method = mdMethodDefNil;
-        const bool found = metadata->GetScopeProps(nullptr, 0, nullptr, &mvid) == S_OK &&
-            metadata->FindTypeDefByName(TARGET_TYPE_NAME, mdTokenNil, &type) == S_OK &&
-            metadata->FindMethod(type, TARGET_METHOD_NAME, TARGET_METHOD_SIGNATURE,
-                sizeof(TARGET_METHOD_SIGNATURE), &method) == S_OK;
-        metadata->Release();
-        if (!found)
+        int matches = 0;
+        const bool scope = metadata->GetScopeProps(nullptr, 0, nullptr, &mvid) == S_OK;
+        for (const WCHAR* typeName : TARGET_TYPE_NAMES)
         {
-            Log("ModuleLoadFinished: Hwp.exe target method not found (type or signature differs).");
+            mdTypeDef type = mdTypeDefNil;
+            mdMethodDef candidate = mdMethodDefNil;
+            if (scope && metadata->FindTypeDefByName(typeName, mdTokenNil, &type) == S_OK &&
+                metadata->FindMethod(type, TARGET_METHOD_NAME, TARGET_METHOD_SIGNATURE,
+                    sizeof(TARGET_METHOD_SIGNATURE), &candidate) == S_OK)
+            {
+                method = candidate;
+                matches++;
+            }
+        }
+        metadata->Release();
+        if (matches != 1)
+        {
+            // 0개: 타입·시그니처가 다르다. 2개 이상: 어느 메서드가 저장 경로인지 정적으로 정할 수 없다.
+            Log(matches == 0
+                    ? "ModuleLoadFinished: Hwp.exe target method not found (type or signature differs)."
+                    : "ModuleLoadFinished: Hwp.exe target method is ambiguous (found in %d types).",
+                matches);
             return false;
         }
 

@@ -38,6 +38,7 @@ public partial class App : Application
                     return;
                 }
                 _ = new MainWindow(smoke: true);
+                new TransparentProgress(Dispatcher, TimeSpan.FromSeconds(2)).Close();
                 // TransparentRunner.RunAsync의 ConfigureAwait(false) 이후 스레드풀(MTA)에서
                 // UI 스레드(STA)로 마샬링해 InstallationChoiceWindow를 생성할 수 있는지 검증한다.
                 var interaction = new WpfTransparentInteraction(Dispatcher);
@@ -168,10 +169,19 @@ public partial class App : Application
     private const string Title = "한글 HWP 저장 런처";
 
     /// <summary>투명 실행의 WPF 상호작용. 판정과 대기는 <see cref="TransparentRunner"/>가 맡는다.</summary>
-    private sealed class WpfTransparentInteraction(Dispatcher dispatcher) : ITransparentInteraction
+    private sealed class WpfTransparentInteraction(Dispatcher dispatcher, TransparentProgress? progress = null)
+        : ITransparentInteraction
     {
         internal T InvokeOnUi<T>(Func<T> action) =>
-            dispatcher.CheckAccess() ? action() : dispatcher.Invoke(action);
+            dispatcher.CheckAccess() ? WithoutProgress(action) : dispatcher.Invoke(() => WithoutProgress(action));
+
+        // 확인 창이 진행 표시 뒤에 가리지 않게 숨겼다가, 답한 뒤 다시 기다리는 동안에만 보인다.
+        private T WithoutProgress<T>(Func<T> action)
+        {
+            progress?.Suspend();
+            try { return action(); }
+            finally { progress?.Resume(); }
+        }
 
         public (bool Confirmed, string? SelectedPath) ChooseInstallation(IReadOnlyList<string> choices) =>
             InvokeOnUi(() =>
@@ -200,8 +210,20 @@ public partial class App : Application
 
     private async Task<int> RunTransparentAsync(string[] forwardedArgs)
     {
-        TransparentResult result = await TransparentRunner.RunAsync(
-            forwardedArgs, AppDomain.CurrentDomain.BaseDirectory, new WpfTransparentInteraction(Dispatcher));
+        // 경로 확인·상태 대기·ReJIT 확인이 길어지면 창 없이 수십 초가 지날 수 있다. 다시 더블클릭하지 않도록
+        // 잠시 뒤에도 끝나지 않았을 때만 작은 진행 창을 보인다.
+        var progress = new TransparentProgress(Dispatcher, TimeSpan.FromSeconds(2));
+        TransparentResult result;
+        try
+        {
+            progress.Resume();
+            result = await TransparentRunner.RunAsync(
+                forwardedArgs, AppDomain.CurrentDomain.BaseDirectory, new WpfTransparentInteraction(Dispatcher, progress));
+        }
+        finally
+        {
+            progress.Close();
+        }
         if (result.NoticeMessage is not null)
         {
             MessageBox.Show(result.NoticeMessage, result.NoticeTitle ?? Title,

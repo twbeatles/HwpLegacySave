@@ -11,10 +11,12 @@ const CLSID CLSID_HwpSaveHookProfiler =
     { 0xE72ECB74, 0x8EC7, 0x43AE, { 0xB9, 0xF1, 0xC0, 0x3C, 0xAC, 0x1C, 0xAC, 0xD3 } };
 // clang-format on
 
-// 대상 메서드: instance bool Hwp.HwpFrame::ConvertToHwpxPath(ref string, ref string)
+// 대상 메서드: instance bool <대상 타입>::ConvertToHwpxPath(ref string, ref string)
 // 토큰은 빌드마다 달라질 수 있어 이름과 시그니처로 찾는다.
+// 한글 2022는 Hwp.HwpFrame에, 한글 2024 13.0.0.4288은 Hwp.HwpEditorFrame에 같은 메서드가 있다.
+// 런처의 HwpBuildInspector.TargetTypeNames와 같은 목록을 유지한다. 두 타입 이상에서 찾으면 모호하므로 적용하지 않는다.
 #define TARGET_MODULE_BASENAME L"Hwp.exe"
-#define TARGET_TYPE_NAME L"Hwp.HwpFrame"
+constexpr const WCHAR* TARGET_TYPE_NAMES[] = { L"Hwp.HwpFrame", L"Hwp.HwpEditorFrame" };
 #define TARGET_METHOD_NAME L"ConvertToHwpxPath"
 constexpr BYTE TARGET_METHOD_SIGNATURE[] = {
     IMAGE_CEE_CS_CALLCONV_HASTHIS, 2, ELEMENT_TYPE_BOOLEAN,
@@ -33,5 +35,7 @@ struct VerifiedTarget
 constexpr VerifiedTarget VERIFIED_TARGETS[] = {
     // 한글 2022 교육기관용 12.0.0.4645 x86
     { { 0x065AAA74, 0x990A, 0x4F2E, { 0xAF, 0x36, 0x49, 0x53, 0xDE, 0xF7, 0x47, 0xEE } }, 0x06000244 },
+    // 한글 2024 기관용 13.0.0.4288 x86 (Hwp.HwpEditorFrame::ConvertToHwpxPath)
+    { { 0xE2943E61, 0x628F, 0x44F5, { 0xBA, 0x85, 0x69, 0x9E, 0x36, 0xA2, 0xA2, 0x93 } }, 0x0600008D },
 };
 // clang-format on

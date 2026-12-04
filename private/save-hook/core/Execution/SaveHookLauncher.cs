@@ -68,6 +68,10 @@ public static class HwpBuildCatalog
         new("8211F34ED67E169C7A957A91BBACB6AA0DED64F642C3E5B112B1EA56CD6BCDD4",
             "한글 2022 교육기관용", "12.0.0.4645",
             new Guid("065aaa74-990a-4f2e-af36-4953def747ee"), 0x06000244),
+        // 2026-11 업데이트 빌드. 대상 메서드가 Hwp.HwpEditorFrame으로 옮겨졌다. 2026-12-04 실기 검증.
+        new("9F2C3A45081AD3738FF20777D755ABF22EEA1AD2139AB9CC7678516151352E49",
+            "한글 2024 기관용", "13.0.0.4288",
+            new Guid("e2943e61-628f-44f5-ba85-699e36a2a293"), 0x0600008D),
     ];
 
     public static KnownHwpBuild? Find(string? sha256) => sha256 is null ? null
@@ -109,6 +113,9 @@ public static class SaveHookLauncher
 
     /// <summary>지원 빌드의 대상 메서드 토큰(Hwp.HwpFrame::ConvertToHwpxPath).</summary>
     public const int DefaultTargetToken = 0x06000244;
+
+    /// <summary>기관용 HWPX 강제 저장 코드가 없는 빌드. 후킹이 필요 없으므로 확인 없이 일반 실행한다.</summary>
+    public const string NoForcedHwpxReason = "no-forced-hwpx";
 
     public const string TargetModeVariable = "HWP_SAVEHOOK_TARGET_MODE";
     public const string TargetTokenVariable = "HWP_SAVEHOOK_TARGET_TOKEN";
@@ -224,6 +231,7 @@ public static class SaveHookLauncher
             // --expected-sha256로 직접 지정한 해시가 맞으면 개발자 확인으로 보고 구조 판정 없이 시도한다.
             // image는 actual이 null이 아닐 때 non-null이다(위에서 함께 결정된다).
             build ??= HwpBuildInspector.InspectImage(image!, fileVersion);
+            build = HwpBuildInspector.WithForcedHwpxCheck(build, image!, resolvedHwp);
             token = build.TargetToken ?? DefaultTargetToken;
             if (!expectedMatch && !IsDefaultExpected(expectedSha256))
             {
@@ -290,7 +298,10 @@ public static class SaveHookLauncher
         }
         if (!build.HasTargetMethod)
         {
-            return new(HookDecision.RunWithoutHook, "target-not-found", actual);
+            // 대상 메서드도, 에디션 판정·HWPX 경로 생성 코드도 없는 빌드(예: 한글 2024 13.0.0.711)는
+            // 기관용 강제 변환이 없어 일반 실행이 곧 HWP 저장이다. 흔적이 있거나 판단할 수 없으면 기존처럼 미지원이다.
+            return new(HookDecision.RunWithoutHook,
+                build.ForcedHwpxCode == false ? NoForcedHwpxReason : "target-not-found", actual);
         }
         if (!build.TargetSemanticsMatch)
         {
@@ -318,6 +329,7 @@ public static class SaveHookLauncher
             "compatible-needs-opt-in" => $"{label} · 검증되지 않은 빌드입니다. 구조가 같아 아래 '검증되지 않은 한글 버전에도 시도'를 켜면 적용할 수 있습니다.",
             "native-build-unsupported" => $"{label} · 이 버전의 Hwp.exe는 .NET 기반이 아니어서 이 방식으로 바꿀 수 없습니다. OFF로 일반 실행하세요.",
             "unsupported-architecture" => $"{label} · 64비트 빌드라서 32비트(x86) 프로파일러로 바꿀 수 없습니다. OFF로 일반 실행하세요.",
+            NoForcedHwpxReason => $"{label} · 이 빌드에는 기관용 HWPX 강제 저장 코드가 없어 런처 없이 일반 모드로 엽니다. 저장 형식은 한글의 [도구] → [환경 설정] → [파일]에서 고른 대로 저장됩니다.",
             "target-not-found" => $"{label} · 저장 형식 변환 코드를 찾지 못해 지원하지 않습니다. OFF로 일반 실행하세요.",
             "target-semantics-differ" => $"{label} · 저장 형식 변환 코드의 동작이 검증 빌드와 달라 적용하지 않습니다. OFF로 일반 실행하세요.",
             "profiler-missing" => "프로파일러 DLL이 없습니다. OFF로 바꾸면 일반 실행할 수 있습니다.",
@@ -368,7 +380,9 @@ public static class SaveHookLauncher
     internal static void ValidateTransparentState(bool hooked, RunningHangulState current,
         RunningHangulState? approvedUnverifiedState, bool hangulStarting = false)
     {
-        if (current == RunningHangulState.OtherInstallation)
+        // 다른 설치본 차단은 후킹 안 된 창으로 문서가 넘어가는 것을 막는 장치다. 일반 모드(OFF·미지원 빌드)는
+        // 지킬 대상이 없으므로 지정한 Hwp.exe를 그대로 실행해 한글의 단일 인스턴스 동작에 맡긴다.
+        if (hooked && current == RunningHangulState.OtherInstallation)
             throw new HangulAlreadyRunningException("다른 경로의 한글이 실행 중입니다. 문서를 저장하고 한글을 모두 닫은 뒤 다시 여세요.");
         if (hooked && current is RunningHangulState.SomeUnhooked or RunningHangulState.Unknown &&
             current != approvedUnverifiedState)
