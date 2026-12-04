@@ -1,8 +1,8 @@
 {
-  "version": "1.4.9",
-  "artifact_url": "https://github.com/twbeatles/HwpLegacySave/releases/download/v1.4.9/HwpSaveHook-win-x64.zip",
-  "sha256": "d8052e1d32fcffe08b2b1be6d743c674d15ca3b3cdf5fe434434fc1a57f53485",
-  "size": 199399,
-  "expires_at": "2027-12-04T08:24:42Z",
-  "signature": "6kOYj8tAKog\u002BnzFfMPugtwsdeA/Xk0ZLaYQaz1OvL5v6nqcIwg\u002BeD5sDngs6fVs7db1uPZ8afmWf/FdbNYgAAA=="
+  "version": "1.5.0",
+  "artifact_url": "https://github.com/twbeatles/HwpLegacySave/releases/download/v1.5.0/HwpSaveHook-win-x64.zip",
+  "sha256": "26daeb16bf5bb1a3ae18d2571e2b21ab041ce9bd45a06b2f8b7d1acb95013bd7",
+  "size": 199536,
+  "expires_at": "2027-12-04T08:31:56Z",
+  "signature": "EEnO9Ihs38tOdH7ihUc\u002Blpq6h/rfjfeJTLFkDLKkTD5Is53njyt2/s\u002BF7DXqrS0fgM/2d8eVSQyvJDYgTJSQ\u002BA=="
 }
