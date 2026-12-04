@@ -202,18 +202,27 @@ internal static class BuildInspectionTests
                 Console.WriteLine("  SKIP  inspect: Hangul 2024 13.0.0.4288 is not installed");
             }
 
-            // 실설치본: 한글 2018(10.0.0.14945)은 Hwp.HwpFrame::ConvertToHwpxPath가 있으며 호환 판정을 통과한다.
+            // 실설치본: 한글 2018(10.0.0.14945)은 검증 목록에 등록되어 실험 스위치 없이 verified 모드로 동작한다.
             const string hwp2018 = @"C:\Program Files (x86)\HNC\Office 2018\HOffice100\Bin\Hwp.exe";
-            if (File.Exists(hwp2018) && HwpBuildInspector.TryGetFileVersion(hwp2018) == "10.0.0.14945")
+            KnownHwpBuild? catalog2018 = HwpBuildCatalog.Verified.FirstOrDefault(build => build.FileVersion == "10.0.0.14945");
+            h.Check("catalog: Hangul 2018 10.0.0.14945 is verified with its HwpFrame token",
+                catalog2018 is { TargetToken: 0x060007BA } && catalog2018.Mvid == new Guid("6162895f-bfd6-49f9-8f29-9083891a305e"));
+            if (File.Exists(hwp2018) && catalog2018 is not null &&
+                string.Equals(SaveHookLauncher.TryHashFile(hwp2018), catalog2018.Sha256, StringComparison.OrdinalIgnoreCase))
             {
                 HwpBuildInfo real2018 = HwpBuildInspector.Inspect(hwp2018);
-                h.Check("inspect: installed Hangul 2018 10.0.0.14945 finds compatible target on HwpFrame",
+                h.Check("inspect: installed Hangul 2018 10.0.0.14945 finds the target on HwpFrame",
                     real2018.TargetType == "Hwp.HwpFrame" && real2018.HasCompatibleTarget &&
-                    real2018.TargetToken == 0x060007BA &&
-                    real2018.Mvid == new Guid("6162895f-bfd6-49f9-8f29-9083891a305e") &&
+                    real2018.TargetToken == catalog2018.TargetToken &&
+                    real2018.Mvid == catalog2018.Mvid &&
                     real2018.TargetCalls.Contains("IsGovernmentProduct") &&
                     real2018.TargetCalls.Contains("IsEducationProduct") &&
                     real2018.TargetCalls.Contains("GetUniqueHwpxPath"));
+                LaunchPlan plan2018 = SaveHookLauncher.CreatePlan(hwp2018, Environment.ProcessPath!, SaveHookLauncher.ProfilerClsid,
+                    ClrKind.NetFramework, SaveHookLauncher.DefaultExpectedSha256);
+                h.Check("plan: installed Hangul 2018 10.0.0.14945 hooks in verified mode without opt-in",
+                    plan2018.Hooked && plan2018.Reason == "build-hash-match" && plan2018.TargetMode == TargetMode.Verified &&
+                    plan2018.ProfilerEnvironment[SaveHookLauncher.TargetTokenVariable] == "0x060007BA");
             }
             else
             {

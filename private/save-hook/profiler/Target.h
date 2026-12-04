@@ -33,6 +33,8 @@ struct VerifiedTarget
 
 // clang-format off
 constexpr VerifiedTarget VERIFIED_TARGETS[] = {
+    // 한글 2018 10.0.0.14945 x86 (Hwp.HwpFrame::ConvertToHwpxPath)
+    { { 0x6162895F, 0xBFD6, 0x49F9, { 0x8F, 0x29, 0x90, 0x83, 0x89, 0x1A, 0x30, 0x5E } }, 0x060007BA },
     // 한글 2022 교육기관용 12.0.0.4645 x86
     { { 0x065AAA74, 0x990A, 0x4F2E, { 0xAF, 0x36, 0x49, 0x53, 0xDE, 0xF7, 0x47, 0xEE } }, 0x06000244 },
     // 한글 2024 기관용 13.0.0.4288 x86 (Hwp.HwpEditorFrame::ConvertToHwpxPath)

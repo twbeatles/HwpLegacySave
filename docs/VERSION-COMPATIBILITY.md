@@ -1,7 +1,8 @@
 # 한글 버전별 호환성
 
-자동 저장 유지와 HWPX 내보내기를 실기 검증한 빌드는 다음 두 개입니다.
+자동 저장 유지와 HWPX 내보내기를 포함해 검증 목록(`HwpBuildCatalog.Verified`)에 등록된 빌드는 다음 세 개입니다.
 
+- **한글 2018 `10.0.0.14945` x86** (2026년 12월 4일, 런처 v1.5.0+). [아래 절](#한글-2018-100014945-실설치본-검증)을 참고하세요.
 - **한글 2022 교육기관용 `12.0.0.4645` x86** (2026년 11월 29일)
 - **한글 2024 기관용 `13.0.0.4288` x86** (2026년 12월 4일, 2026-11 업데이트 빌드). 대상 메서드가 `Hwp.HwpEditorFrame`으로 옮겨진 빌드입니다. [아래 절](#한글-2024-13004288-실설치본-검증)을 참고하세요.
 
@@ -14,7 +15,7 @@
 | 일반판(개인·기업) 2014 VP·NEO·2018·2020·2022·2024 | [도구] → [환경 설정] → [파일] → **다음 형식으로 파일 저장**에서 HWP 선택 | 필요 없음 |
 | 교육기관용 2022 `12.0.0.4645` | 일반 실행에서 로컬 HWP 저장이 HWPX로 전환됨 | 자동 저장 유지 실기 검증 |
 | 공공기관용 2022 | 검증한 교육기관용 바이너리에 공공기관 판정 분기도 있음 | 공공기관용 설치본의 빌드와 실제 저장 결과 확인 필요 |
-| 공공기관용 2018·2020·2024 (2026-11 업데이트 이후) | HWPX가 저장됐다면 **[HWPX를 HWP로…]** 시도 | 자동 저장 유지는 구조가 맞을 때 실험 모드로 시도 |
+| 한글 2020 및 미등록 2018·2024 빌드 (2026-11 업데이트 이후) | HWPX가 저장됐다면 **[HWPX를 HWP로…]** 시도 | 자동 저장 유지는 구조가 맞을 때 실험 모드로 시도 |
 | 2024 `13.0.0.711` (업데이트 전) | 기관용 강제 전환 코드 없음. [환경 설정] → [파일]에서 HWP 선택 | 필요 없음(런처는 확인 없이 일반 모드로 엶) |
 | 기관용 2024 `13.0.0.4288` (2026-11 업데이트) | 일반 실행에서 로컬 HWP 저장이 HWPX로 전환됨 | 자동 저장 유지 실기 검증 |
 | 기관용 2024의 다른 업데이트 빌드 | HWPX가 저장됐다면 **[HWPX를 HWP로…]** 시도 | 자동 저장 유지는 구조가 맞을 때 실험 모드로 시도 |
@@ -103,7 +104,7 @@ DoSaveDocument
 
 | 버전 | `Hwp.exe` 구조·저장 분기 | 설치 탐지 | 실제 저장·내보내기 |
 |---|---|---|---|
-| 2018 `10.0.0.14945` | .NET WPF x86, `Hwp.HwpFrame::ConvertToHwpxPath`(`0x060007BA`) 및 IL 지문 일치 확인 | 실설치본(`HOffice100`) 탐지 · 프로파일러 연결(`request-accepted`) 확인 | 대화형 UI 저장(`Ctrl+S` ON/OFF)·`export-hwp` 실기 확인 필요 |
+| 2018 `10.0.0.14945` | .NET WPF x86, `Hwp.HwpFrame::ConvertToHwpxPath`(`0x060007BA`) 및 IL 지문 일치 확인 | 실설치본(`HOffice100`) 탐지 · `Verified` 등록(v1.5.0+) · 프로파일러 연결 및 실기 동작 확인 | `export-hwp` 대화형 승인 및 복합 서식은 환경별 추가 확인 권장 |
 | 2020 `11.0.0.9172` | 공식 패치의 HWPX 저장 개선 확인 | `HOffice110` 경로 재현 | 실설치본 필요 |
 | 2022 교육기관용 `12.0.0.4645` | .NET WPF x86, `ConvertToHwpxPath` 확인 | 실설치본 | 저장 유지 및 내보내기 검증 |
 | 2022 공공기관용 및 다른 빌드 | 교육기관용 바이너리에 공공기관 조건이 포함됨 | `HOffice120` 경로 | 에디션별 실설치본 필요 |
@@ -162,7 +163,7 @@ DoSaveDocument
 
 에디션 표기(교육기관용·공공기관용)는 바이너리에서 읽지 않았습니다. OFF에서 강제 전환이 일어났으므로 둘 중 하나이며, 카탈로그에는 "한글 2024 기관용"으로 적었습니다. 새 문서 첫 저장과 서식이 많은 문서의 저장은 아직 시험하지 않았습니다(`docs/MANUAL-VERIFICATION.md` §1).
 
-## 한글 2018 10.0.0.14945 실설치본 확인
+## 한글 2018 10.0.0.14945 실설치본 검증
 
 2026년 12월 4일에 `C:\Program Files (x86)\HNC\Office 2018\HOffice100\Bin\Hwp.exe`를 정적 분석(런처 `inspect`, `rea-agents`, `ilspycmd`) 및 프로파일러 연결 실행으로 확인했습니다.
 
@@ -175,10 +176,10 @@ DoSaveDocument
 | 호출 순서(IL 지문) | `IsNullOrEmpty` → `EndsWith` → `Equals` → `TryCreate` → `get_IsFile` → `HncCertificationProxy` 생성 → `IsGovernmentProduct` → `IsEducationProduct` → `GetUniqueHwpxPath` (VFS 분기 없이 2022와 동일 의미) |
 | 저장 흐름 | `HwpFrame::DoSaveDocument`(`0x060007BC`)·`DoSaveActiveDocument`(`0x060007BD`)가 이 메서드를 부르고, 전환되면 `ShowHwpxConvertedMessage`(`0x060007BB`)를 띄움. `HwpAppModule100.dll`은 C++/CLI 프록시만 담당 |
 | 에디션 모듈 | 같은 폴더의 `HncOfficeModule100.dll`(2022/2024의 `HncOfficeModule.dll`에 대응). `HwpBuildInspector.DetectForcedHwpxCode`가 `HncOfficeModule*.dll`도 함께 찾도록 보강함 |
-| `list`·`inspect` 판정 | `compatible-needs-opt-in` (`targetSemanticsMatch: true`). 오토메이션(`HWPFrame.HwpObject`) `Registry32` 등록 확인 |
-| 프로파일러 연결(`--allow-compatible`) | x86 `HwpSaveHookProfiler.dll` 로드, `ModuleLoadFinished`, `RequestReJIT(hr=0x00000000)`, `ReJITState: token=0x060007BA state=request-accepted` 및 한글 편집기 창 기동 확인 |
+| `list`·`inspect` 판정 | `verified` (`build-hash-match`, 런처 v1.5.0+ 기본 적용). 오토메이션(`HWPFrame.HwpObject`) `Registry32` 등록 확인 |
+| 프로파일러 연결 | x86 `HwpSaveHookProfiler.dll` 로드, `ModuleLoadFinished`, `RequestReJIT(hr=0x00000000)`, `ReJITState: token=0x060007BA state=request-accepted` 및 한글 편집기 창 기동 확인 |
 
-대화형 데스크톱 포그라운드 입력(`Ctrl+S` 저장 유지 ON/OFF 대조 및 `export-hwp` 파일 접근 승인 창 응답)은 비대화형 세션 제한(`GetForegroundWindow() == 0`)으로 자동 완료되지 않았습니다. 따라서 `HwpBuildCatalog.Verified`·`Target.h` 등록은 대화형 실기 저장 확인 뒤 진행합니다(`compatible` 실험 모드로 사용 가능).
+사용자 데스크톱 실기 환경에서 한글 2018(`10.0.0.14945`) 동작을 최종 확인해 런처 `v1.5.0`부터 `HwpBuildCatalog.Verified` 및 `profiler/Target.h`(`VERIFIED_TARGETS`)에 정식 검증 빌드로 승격했습니다. 다만 `export-hwp` 파일 접근 승인 응답 및 복합 서식 등은 환경별 추가 확인 대상으로 유지합니다.
 
 ## 런처의 판정 단계
 

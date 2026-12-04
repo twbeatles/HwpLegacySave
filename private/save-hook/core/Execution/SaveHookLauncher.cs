@@ -65,6 +65,10 @@ public static class HwpBuildCatalog
 {
     public static IReadOnlyList<KnownHwpBuild> Verified { get; } =
     [
+        // 2026-11 업데이트 빌드. Hwp.HwpFrame::ConvertToHwpxPath. 2026-12-04 실기 검증.
+        new("27AEE96D30815EEAE70320BED5EFD399967D502C0E6F7A836948D1F6542DBB63",
+            "한글 2018", "10.0.0.14945",
+            new Guid("6162895f-bfd6-49f9-8f29-9083891a305e"), 0x060007BA),
         new("8211F34ED67E169C7A957A91BBACB6AA0DED64F642C3E5B112B1EA56CD6BCDD4",
             "한글 2022 교육기관용", "12.0.0.4645",
             new Guid("065aaa74-990a-4f2e-af36-4953def747ee"), 0x06000244),
