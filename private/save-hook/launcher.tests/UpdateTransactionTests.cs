@@ -179,6 +179,47 @@ internal static class UpdateTransactionTests
                     !Directory.Exists(UpdateTransaction.WorkPath(install)));
 
                 SeedInstall();
+                using (Process interrupted = h.StartSelf("--self-interrupt-update", payload, install))
+                {
+                    bool exited = interrupted.WaitForExit(10_000);
+                    if (!exited) interrupted.Kill();
+                    h.Check("recovery requests: interrupted installation has a pending journal",
+                        exited && interrupted.ExitCode == 77 && UpdateTransaction.HasPendingRecovery(install));
+                }
+                File.Copy(installedExe, helperCopy, overwrite: true);
+                string secondHelper = Path.Combine(dir, "second-recovery-helper.exe");
+                File.Copy(installedExe, secondHelper);
+                using (UpdateTransaction.Acquire(install))
+                {
+                    bool refused = false;
+                    try { UpdateInstaller.RecoverPendingUpdate(install, helperCopy, () => true); }
+                    catch (HangulAlreadyRunningException) { refused = true; }
+                    h.Check("recovery requests: live Hangul blocks rollback and preserves the journal",
+                        refused && UpdateTransaction.HasPendingRecovery(install));
+                }
+
+                string firstDocument = Path.Combine(dir, "첫 문서.hwp");
+                string secondDocument = Path.Combine(dir, "둘째 문서.hwpx");
+                (string Status, ProcessStartInfo Relaunch) RecoverRequest(string helper, string document)
+                {
+                    UpdateResult recovered;
+                    using (UpdateTransaction.Acquire(install))
+                        recovered = UpdateInstaller.RecoverPendingUpdate(install, helper, () => false);
+                    return (recovered.Status, UpdateInstaller.CreateRelaunchStartInfo(install, ["--open", document]));
+                }
+
+                var requests = await Task.WhenAll(
+                    Task.Run(() => RecoverRequest(helperCopy, firstDocument)),
+                    Task.Run(() => RecoverRequest(secondHelper, secondDocument)));
+                h.Check("recovery requests: simultaneous requests restore the old files once and retain each document",
+                    requests.Select(request => request.Status).OrderBy(status => status).SequenceEqual(["recovered", "rolled-back"]) &&
+                    requests[0].Relaunch.Arguments == $"\"--open\" \"{firstDocument}\"" &&
+                    requests[1].Relaunch.Arguments == $"\"--open\" \"{secondDocument}\"" &&
+                    requests.All(request => request.Relaunch.FileName == installedExe && !request.Relaunch.UseShellExecute) &&
+                    !UpdateTransaction.HasPendingRecovery(install) && File.ReadAllText(installedExe) == "old-exe" &&
+                    File.ReadAllText(installedConfig) == "old-config");
+
+                SeedInstall();
                 string coreName = "HwpSaveHook.Core.dll";
                 string legacyCore = Path.Combine(install, coreName);
                 File.WriteAllText(Path.Combine(payload, coreName), "split dependency");

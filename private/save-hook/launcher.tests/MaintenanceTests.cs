@@ -179,7 +179,7 @@ internal static class MaintenanceTests
             }
             if (genuineRunning)
             {
-                Console.WriteLine("  SKIP  processes: fake Hwp gate test (genuine Hangul running)");
+                h.Skip("processes: fake Hwp gate test (genuine Hangul running)");
             }
             else
             {

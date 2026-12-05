@@ -355,6 +355,13 @@ public static class SaveHookLauncher
             ?? throw new InvalidOperationException($"Failed to start {plan.HwpPath}."));
     }
 
+    internal static (LaunchPlan Plan, bool ModeChanged) RecheckLaunchPlan(
+        LaunchPlan displayedPlan, bool useHook, Func<bool, LaunchPlan> createPlan)
+    {
+        LaunchPlan plan = createPlan(!useHook);
+        return (plan, (useHook && displayedPlan.Hooked) != plan.Hooked);
+    }
+
     /// <summary>
     /// 투명 래퍼(--open)용 실행. 후킹 계획이면 한글 실행 여부와 관계없이 프로파일러를 연결한다.
     /// 한글이 이미 실행 중이면 새 프로세스는 문서를 기존 창으로 넘기고 바로 끝난다(약 0.3초 추가).

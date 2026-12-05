@@ -82,7 +82,7 @@ internal static class DiscoveryTests
                 SaveHookSettings.WriteSelectedPath(nested, dir);
                 h.Check("discovery: transparent launch prefers the explicit selection over the cache",
                     HwpInstallations.ResolveLaunchPath(default, dir) is { Discovered: false } manual && manual.Path == nested);
-                using (var lockedSelection = new FileStream(SaveHookSettings.GetSelectedPathFilePath(dir), FileMode.Open, FileAccess.Read, FileShare.None))
+                using (var lockedSelection = new FileStream(SaveHookSettings.GetPathPreferenceFilePath(dir), FileMode.Open, FileAccess.Read, FileShare.None))
                 {
                     bool blocked = false;
                     try { HwpInstallations.ResolveLaunchPath(default, dir, _ => [hwp2018, hwp2020]); }
@@ -113,9 +113,36 @@ internal static class DiscoveryTests
                 h.Check("discovery: manual choice replaces explicit automatic mode",
                     !SaveHookSettings.ReadAutomaticPathEnabled(dir) &&
                     HwpInstallations.ResolveLaunchPath(default, dir, _ => [hwp2018]).Path == hwp2024);
-                File.WriteAllText(SaveHookSettings.GetSelectedPathFilePath(dir), "");
+                string preference = SaveHookSettings.GetPathPreferenceFilePath(dir);
+                File.WriteAllText(preference, "manual:");
                 h.Check("discovery: a damaged selection cannot enable automatic fallback",
                     !h.Try(() => HwpInstallations.ResolveLaunchPath(default, dir, _ => [hwp2018])));
+
+                File.Delete(preference);
+                string legacyPath = SaveHookSettings.GetSelectedPathFilePath(dir);
+                File.WriteAllText(legacyPath, hwp2024);
+                File.WriteAllText(Path.Combine(dir, "hwp-path-auto.txt"), "on");
+                h.Check("discovery: legacy manual selection takes precedence over legacy automatic selection",
+                    SaveHookSettings.ReadPathPreference(dir) == (hwp2024, false));
+                File.Delete(legacyPath);
+                h.Check("discovery: legacy automatic selection remains readable",
+                    SaveHookSettings.ReadPathPreference(dir) == (null, true));
+
+                string gate = Path.Combine(dir, "start-writing");
+                using Process automaticWriter = h.StartSelf("--self-write-path", dir, "auto", gate);
+                using Process manualWriter = h.StartSelf("--self-write-path", dir, hwp2024, gate);
+                File.WriteAllText(gate, "");
+                bool automaticExited = automaticWriter.WaitForExit(10_000);
+                bool manualExited = manualWriter.WaitForExit(10_000);
+                if (!automaticExited) automaticWriter.Kill();
+                if (!manualExited) manualWriter.Kill();
+                var saved = SaveHookSettings.ReadPathPreference(dir);
+                h.Check("discovery: simultaneous writers commit one intact preference without losing the selection",
+                    automaticExited && manualExited && automaticWriter.ExitCode == 0 && manualWriter.ExitCode == 0 &&
+                    (saved == (null, true) || saved == (hwp2024, false)));
+                SaveHookSettings.WriteSelectedPath(hwp2024, dir);
+                h.Check("discovery: a later manual selection overrides both legacy and current automatic preferences",
+                    SaveHookSettings.ReadPathPreference(dir) == (hwp2024, false));
 
                 File.WriteAllText(custom, "not an executable");
                 h.Check("discovery: rejects a non-executable Hwp.exe", HwpInstallations.FindPreferred(custom) is null);

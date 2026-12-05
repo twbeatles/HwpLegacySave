@@ -25,15 +25,32 @@ internal static class UpdateCommands
 {
     public static int Run(string command, string[] args)
     {
-        var options = new Dictionary<string, string>(StringComparer.Ordinal);
-        for (int i = 0; i < args.Length; i++)
+        string[] allowed = command switch
         {
-            if (!args[i].StartsWith("--", StringComparison.Ordinal) || i + 1 == args.Length)
+            "update-keygen" => ["--private-key-out"],
+            "update-verify" => ["--manifest", "--artifact", "--version"],
+            _ => ["--version", "--artifact", "--url", "--out", "--private-key-env", "--expires-in-days"]
+        };
+        var options = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (int i = 0; i < args.Length; i += 2)
+        {
+            string option = args[i];
+            if (!allowed.Contains(option, StringComparer.Ordinal))
             {
-                Console.Error.WriteLine($"Unknown or incomplete option: {args[i]}");
+                Console.Error.WriteLine($"Unknown option for {command}: {option}");
                 return 2;
             }
-            options[args[i]] = args[++i];
+            if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]) ||
+                args[i + 1].StartsWith("--", StringComparison.Ordinal))
+            {
+                Console.Error.WriteLine($"Missing value for {option}.");
+                return 2;
+            }
+            if (!options.TryAdd(option, args[i + 1]))
+            {
+                Console.Error.WriteLine($"Duplicate option: {option}");
+                return 2;
+            }
         }
 
         try

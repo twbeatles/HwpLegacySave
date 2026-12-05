@@ -68,6 +68,12 @@ internal static class CliTests
                 h.Check($"CLI: rejects missing value ({string.Join(",", input)})",
                     invalid.Code == 2 && invalid.Error.Contains("Missing value") && !invalid.Error.Contains("Unhandled exception"));
             }
+            var unexpectedListOption = await RunCli("list", "--hwp", "Hwp.exe");
+            h.Check("CLI: list rejects options before discovery",
+                unexpectedListOption.Code == 2 && unexpectedListOption.Error.Contains("Usage: hwp-save-hook list"));
+            var unexpectedInspectOption = await RunCli("inspect", "--profiler", "ignored.dll");
+            h.Check("CLI: inspect rejects options it cannot use",
+                unexpectedInspectOption.Code == 2 && unexpectedInspectOption.Error.Contains("Usage: hwp-save-hook inspect"));
             var invalidHash = await RunPlan("--expected-sha256", "abc");
             h.Check("CLI: rejects invalid SHA-256", invalidHash.Code == 2);
             string dir = h.NewTempDir();
@@ -89,7 +95,32 @@ internal static class CliTests
                 string fakeHwpx = Path.Combine(dir, "invalid.hwpx");
                 string rejected = Path.Combine(dir, "rejected.hwp");
                 File.WriteAllText(fakeHwpx, "not a ZIP package");
-                var badExport = await RunCli("export-hwp", fakeHwpx, rejected);
+                var workspace = new Dictionary<string, string?> { ["HWPSAVEHOOK_EXPORT_WORKSPACE"] = dir };
+                if (SaveHookLauncher.IsHangulRunningInSession())
+                {
+                    h.Skip("CLI launch: harmless process fixture (genuine Hangul running)");
+                }
+                else
+                {
+                    string stub = Path.Combine(dir, "launch stub", "Hwp.exe");
+                    Directory.CreateDirectory(Path.GetDirectoryName(stub)!);
+                    // The native shell on ARM64 is outside the launcher's x86/x64 discovery boundary.
+                    string shellDirectory = Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
+                    File.Copy(Path.Combine(shellDirectory, "cmd.exe"), stub);
+                    var exited = await RunCli("launch", "--hwp", stub, "--force-no-hook", "--", "/d", "/c", "exit", "7");
+                    h.Check("CLI: early exit reports the child process code",
+                        exited.Code == 5 && exited.Output.Contains("\"status\": \"process-exited\"") &&
+                        exited.Output.Contains("\"processExitCode\": 7"));
+                }
+
+                var badExport = await RunCliEnv(workspace, "export-hwp", fakeHwpx, rejected);
+                h.Check("CLI export: worker accepts a shared isolated workspace and checks the source",
+                    Directory.Exists(Path.Combine(dir, "exports")) && badExport.Error.Contains("HWPX") &&
+                    !badExport.Error.Contains("도우미가 결과 없이 종료"));
+                var relativeWorkspace = new Dictionary<string, string?> { ["HWPSAVEHOOK_EXPORT_WORKSPACE"] = "relative" };
+                h.Check("CLI export: rejects a relative workspace before launching the worker",
+                    (await RunCliEnv(relativeWorkspace, "export-hwp", fakeHwpx, rejected)) is { Code: 1 } rejectedWorkspace &&
+                    rejectedWorkspace.Error.Contains("absolute path"));
                 h.Check("CLI: invalid HWPX fails without creating an output file",
                     badExport.Code == 1 && !File.Exists(rejected) && !badExport.Error.Contains("Unhandled exception"));
             }
@@ -104,6 +135,15 @@ internal static class CliTests
             try
             {
                 string keyFile = Path.Combine(keyDir, "test-private-key.txt");
+                var unknown = await RunCli("update-keygen", "--private-key-out", keyFile, "--typo", "ignored");
+                h.Check("update-keygen: unknown options prevent key creation",
+                    unknown.Code == 2 && unknown.Error.Contains("Unknown option") && !File.Exists(keyFile));
+                var duplicate = await RunCli("update-keygen", "--private-key-out", keyFile, "--private-key-out", keyFile);
+                h.Check("update-keygen: duplicate options prevent key creation",
+                    duplicate.Code == 2 && duplicate.Error.Contains("Duplicate option") && !File.Exists(keyFile));
+                var missingValue = await RunCli("update-sign", "--private-key-env", "--version", "9.0.0");
+                h.Check("update-sign: another option cannot become the key environment variable name",
+                    missingValue.Code == 2 && missingValue.Error.Contains("Missing value for --private-key-env"));
                 var keygen = await RunCli("update-keygen", "--private-key-out", keyFile);
                 h.Check("update-keygen: creates a new key file",
                     keygen.Code == 0 && File.Exists(keyFile) && keygen.Output.Trim().Length == 88);

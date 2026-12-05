@@ -10,6 +10,13 @@ internal sealed class TestHarness
 {
     public int Total { get; private set; }
     public int Failures { get; private set; }
+    public int Skipped { get; private set; }
+
+    public void Skip(string name)
+    {
+        Skipped++;
+        Console.WriteLine($"  SKIP  {name}");
+    }
 
     public void Check(string name, bool condition)
     {

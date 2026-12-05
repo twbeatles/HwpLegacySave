@@ -42,8 +42,11 @@ using HwpSaveHook.Launcher.Update;
 
 if (args.Length > 0 && args[0] == "--export-worker")
 {
+    string? workRoot;
+    try { workRoot = ExportCommand.GetWorkRoot(); }
+    catch (Exception error) when (error is ArgumentException or NotSupportedException) { return 2; }
     int result = 1;
-    var sta = new Thread(() => result = HwpxExport.RunWorker(args));
+    var sta = new Thread(() => result = HwpxExport.RunWorker(args, workRoot));
     sta.SetApartmentState(ApartmentState.STA);
     sta.Start();
     sta.Join();

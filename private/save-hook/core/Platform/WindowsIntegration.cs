@@ -478,7 +478,10 @@ public static class WindowsIntegration
         {
             string commandKeyPath = $@"{prefix}\{progId}\shell\open\command";
             using RegistryKey? oldCommand = Registry.CurrentUser.OpenSubKey(commandKeyPath);
-            string? currentCommand = oldCommand?.GetValue(null) as string;
+            string? currentCommand = oldCommand?.GetValue(null, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            RegistryValueKind currentKind = currentCommand is null
+                ? RegistryValueKind.String
+                : oldCommand!.GetValueKind(null);
             if (repairTargets is not null && !CommandNeedsRepair(currentCommand, launcherExePath)) continue;
             bool alreadyWrapped = currentCommand is not null && IsWrapperCommand(currentCommand);
             int backupIndex = backup.FindIndex(entry => string.Equals(entry.ProgId, progId, StringComparison.OrdinalIgnoreCase));
@@ -489,7 +492,7 @@ public static class WindowsIntegration
                 using RegistryKey? extension = !extensionHandled ? Registry.CurrentUser.OpenSubKey(extKeyPath) : null;
                 bool createdExt = !extensionHandled && IsEmptyExtensionMapping(extension?.GetValue(null));
                 extensionHandled = true;
-                backup.Add(new AssociationBackup(progId, currentCommand, createdExt));
+                backup.Add(new AssociationBackup(progId, currentCommand, createdExt, currentKind));
                 WriteAssociationBackup(backupFile, backup);
                 backupWritten = true;
                 if (createdExt)
@@ -512,9 +515,10 @@ public static class WindowsIntegration
                 extensionHandled = true;
             }
 
-            if (!alreadyWrapped && backupIndex >= 0 && backup[backupIndex].PreviousCommand != currentCommand)
+            if (!alreadyWrapped && backupIndex >= 0 &&
+                (backup[backupIndex].PreviousCommand != currentCommand || backup[backupIndex].PreviousCommandKind != currentKind))
             {
-                backup[backupIndex] = backup[backupIndex] with { PreviousCommand = currentCommand };
+                backup[backupIndex] = backup[backupIndex] with { PreviousCommand = currentCommand, PreviousCommandKind = currentKind };
                 WriteAssociationBackup(backupFile, backup);
             }
 
@@ -607,7 +611,7 @@ public static class WindowsIntegration
                 {
                     using RegistryKey cmdKey = Registry.CurrentUser.OpenSubKey(commandKeyPath, writable: true)
                         ?? throw new InvalidOperationException("기존 파일 연결 레지스트리 키를 복원할 수 없습니다.");
-                    cmdKey.SetValue(null, previous, RegistryValueKind.String);
+                    cmdKey.SetValue(null, previous, entry.PreviousCommandKind);
                 }
                 else
                 {
@@ -737,11 +741,12 @@ public static class WindowsIntegration
         return key.SubKeyCount == 0 && key.ValueCount == 0;
     }
 
-    internal sealed record AssociationBackup(string ProgId, string? PreviousCommand, bool CreatedExtensionMapping);
+    internal sealed record AssociationBackup(string ProgId, string? PreviousCommand, bool CreatedExtensionMapping,
+        RegistryValueKind PreviousCommandKind = RegistryValueKind.String);
 
-    // 형식 2: ProgId마다 "entry=ProgId<TAB>createdExt<TAB>hasPrevious<TAB>previousCommand" 한 줄.
-    // 형식 1(이전 버전): progId=, createdExt=, previousCommand= 각 한 줄. 읽기만 지원한다.
-    private const string BackupFormatLine = "format=2";
+    // Format 3 stores the raw command and its registry type. Formats 1 and 2 stored plain strings.
+    private const string BackupFormatLine = "format=3";
+    private const string LegacyBackupFormatLine = "format=2";
 
     internal static void WriteAssociationBackup(string backupFile, IReadOnlyList<AssociationBackup> entries)
     {
@@ -751,8 +756,8 @@ public static class WindowsIntegration
             lines.Add(string.Join("\t",
                 "entry=" + entry.ProgId,
                 entry.CreatedExtensionMapping ? "1" : "0",
-                entry.PreviousCommand is null ? "0" : "1",
-                entry.PreviousCommand ?? ""));
+                entry.PreviousCommand is null ? "0" : entry.PreviousCommandKind == RegistryValueKind.ExpandString ? "2" : "1",
+                Convert.ToBase64String(Encoding.UTF8.GetBytes(entry.PreviousCommand ?? ""))));
         }
         SaveHookSettings.WriteSettingAtomic(backupFile, string.Join(Environment.NewLine, lines),
             Path.GetDirectoryName(backupFile));
@@ -767,17 +772,25 @@ public static class WindowsIntegration
             string[] lines = SaveHookSettings.ReadSettingText(backupFile)
                 .Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
 
-            if (lines.Any(line => line.Trim() == BackupFormatLine))
+            bool typed = lines.Any(line => line.Trim() == BackupFormatLine);
+            if (typed || lines.Any(line => line.Trim() == LegacyBackupFormatLine))
             {
                 foreach (string line in lines)
                 {
                     if (!line.StartsWith("entry=", StringComparison.Ordinal)) continue;
                     string[] parts = line.Substring("entry=".Length).Split(['\t'], 4);
                     if (parts.Length < 3 || string.IsNullOrWhiteSpace(parts[0])) continue;
-                    string? previous = parts[2] == "1" ? (parts.Length == 4 ? parts[3] : "") : null;
+                    RegistryValueKind kind = typed && parts[2] == "2" ? RegistryValueKind.ExpandString : RegistryValueKind.String;
+                    string? previous = parts[2] == "1" || kind == RegistryValueKind.ExpandString
+                        ? (parts.Length == 4 ? parts[3] : "") : null;
+                    if (typed && previous is not null)
+                    {
+                        try { previous = Encoding.UTF8.GetString(Convert.FromBase64String(previous)); }
+                        catch (FormatException error) { throw new InvalidDataException("파일 연결 백업을 읽을 수 없습니다.", error); }
+                    }
                     if (!entries.Any(entry => string.Equals(entry.ProgId, parts[0], StringComparison.OrdinalIgnoreCase)))
                     {
-                        entries.Add(new AssociationBackup(parts[0], previous, parts[1] == "1"));
+                        entries.Add(new AssociationBackup(parts[0], previous, parts[1] == "1", kind));
                     }
                 }
                 return entries;

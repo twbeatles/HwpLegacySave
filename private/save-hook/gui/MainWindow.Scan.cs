@@ -104,14 +104,17 @@ public partial class MainWindow
             {
                 ActivityStatus.Text = "설치된 한글을 탐색하는 중입니다.";
                 string? stored;
-                try { stored = useAutomatic ? null : SaveHookSettings.ReadSelectedPathRaw(); }
+                bool automatic;
+                try
+                {
+                    (stored, automatic) = useAutomatic ? (null, true) : SaveHookSettings.ReadPathPreference();
+                }
                 catch (Exception error) when (error is IOException or InvalidDataException)
                 {
                     ShowPlan(null, manual: false);
                     BuildStatus.Text = error.Message;
                     throw;
                 }
-                bool automatic = useAutomatic || SaveHookSettings.ReadAutomaticPathEnabled();
                 LaunchPlan? manual = null;
                 try
                 {
@@ -181,7 +184,7 @@ public partial class MainWindow
                 _observation = null;
                 _logPath = null;
                 LogButton.Visibility = Visibility.Collapsed;
-                VerifyButton.Visibility = Visibility.Collapsed;
+                ProfilingStatus.Visibility = Visibility.Collapsed;
             }
             _plan = plan;
             _isManualPath = manual;

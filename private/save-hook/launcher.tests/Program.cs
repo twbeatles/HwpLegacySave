@@ -32,6 +32,13 @@ if (args is ["--self-interrupt-update", string payloadPath, string installPath])
     });
     return 1;
 }
+if (args is ["--self-write-path", string settingsDirectory, string selection, string startSignal])
+{
+    if (!SpinWait.SpinUntil(() => File.Exists(startSignal), TimeSpan.FromSeconds(10))) return 2;
+    if (selection == "auto") SaveHookSettings.WriteAutomaticPath(settingsDirectory);
+    else SaveHookSettings.WriteSelectedPath(selection, settingsDirectory);
+    return 0;
+}
 if (args is ["--self-sleep"])
 {
     Thread.Sleep(TimeSpan.FromMinutes(1));
@@ -73,5 +80,5 @@ await UpdateTransactionTests.RunAsync(h);
 await RegressionTests.RunAsync(h);
 
 Console.WriteLine();
-Console.WriteLine($"{h.Total - h.Failures}/{h.Total} passed, {h.Failures} failed.");
+Console.WriteLine($"{h.Total - h.Failures}/{h.Total} passed, {h.Failures} failed, {h.Skipped} skipped.");
 return h.Failures == 0 ? 0 : 1;

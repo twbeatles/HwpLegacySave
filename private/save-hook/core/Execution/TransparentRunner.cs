@@ -106,7 +106,7 @@ public static class TransparentRunner
                 // 후킹하지 않는 실행(OFF·미지원 빌드)은 다른 설치본이 떠 있어도 문서를 연다.
                 if (plan.Hooked && running == RunningHangulState.OtherInstallation)
                 {
-                    return new TransparentResult(0, Title,
+                    return new TransparentResult(5, Title,
                         "선택한 경로와 다른 한글이 실행 중입니다.\n열린 문서를 저장하고 한글을 모두 닫은 뒤 다시 여세요.");
                 }
 
@@ -161,6 +161,10 @@ public static class TransparentRunner
 
             return Ok();
         }
+        catch (HangulAlreadyRunningException error)
+        {
+            return new TransparentResult(5, Title, error.Message);
+        }
         catch (TimeoutException)
         {
             return new TransparentResult(4, Title,
@@ -208,7 +212,7 @@ public static class TransparentRunner
         {
             WindowsIntegration.RepairFileAssociation(WindowsIntegration.GetCurrentLauncherExecutablePath());
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
                                       or System.Security.SecurityException or InvalidOperationException)
         {
             // 연결 복구는 부가 기능이다. 실패해도 문서는 연다.
@@ -252,7 +256,11 @@ internal sealed record TransparentOperations(
     /// <summary>직접 지정한 경로나 [자동 선택] 선호가 저장돼 있으면 true. 읽지 못하면 다시 확인하도록 true.</summary>
     internal static bool ReadPathPreference()
     {
-        try { return SaveHookSettings.ReadSelectedPathRaw() is not null || SaveHookSettings.ReadAutomaticPathEnabled(); }
+        try
+        {
+            var (selected, automatic) = SaveHookSettings.ReadPathPreference();
+            return selected is not null || automatic;
+        }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { return true; }
     }
 

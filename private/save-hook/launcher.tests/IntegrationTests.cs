@@ -107,7 +107,26 @@ internal static class IntegrationTests
                 h.Check("assoc: disabling with an absent settings directory succeeds cleanly",
                     h.Try(() => WindowsIntegration.DisableFileAssociation(absentSettingsDir, testRegistryRoot, testProgId)));
 
-                // 여러 ProgId 되돌리기 정보: 형식 2 왕복과 이전 형식(단일 ProgId) 읽기
+                string expandableKey = $@"{testRegistryRoot}\{testProgId}\shell\open\command";
+                string variable = "HWP_ASSOC_RESTORE_" + Guid.NewGuid().ToString("N");
+                string expandable = $"\"%{variable}%\\Hwp.exe\" \"%1\"";
+                try
+                {
+                    Environment.SetEnvironmentVariable(variable, @"C:\First install");
+                    using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(expandableKey)!)
+                        key.SetValue(null, expandable, Microsoft.Win32.RegistryValueKind.ExpandString);
+                    WindowsIntegration.EnableFileAssociation(launcherExe, settingsDir, testRegistryRoot, testProgId, true);
+                    Environment.SetEnvironmentVariable(variable, @"C:\Second install");
+                    WindowsIntegration.DisableFileAssociation(settingsDir, testRegistryRoot, testProgId);
+                    using var restored = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(expandableKey)!;
+                    h.Check("assoc: expand-string restores its original value and resolves the current environment",
+                        restored.GetValueKind(null) == Microsoft.Win32.RegistryValueKind.ExpandString &&
+                        (string?)restored.GetValue(null, null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) == expandable &&
+                        (string?)restored.GetValue(null) == "\"C:\\Second install\\Hwp.exe\" \"%1\"");
+                }
+                finally { Environment.SetEnvironmentVariable(variable, null); }
+
+                // 여러 ProgId의 새 백업 형식과 이전 두 형식을 확인한다.
                 string backupFile = SaveHookSettings.GetAssociationBackupFilePath(settingsDir);
                 const string hncCommand = @"""C:\Hnc\Hwp.exe"" ""%1""";
                 WindowsIntegration.WriteAssociationBackup(backupFile,
@@ -117,7 +136,7 @@ internal static class IntegrationTests
                     new("Hwp.Document.hwt.120", "", true),
                 ]);
                 var roundTrip = WindowsIntegration.ReadAssociationBackup(backupFile);
-                h.Check("assoc backup: format 2 round-trips every ProgId",
+                h.Check("assoc backup: format 3 round-trips every ProgId",
                     roundTrip.Count == 3 &&
                     roundTrip[0] is { ProgId: "Hwp.Document.120", PreviousCommand: hncCommand, CreatedExtensionMapping: false } &&
                     roundTrip[1] is { ProgId: "Hwp.Document.hwpx.120", PreviousCommand: null } &&
@@ -127,6 +146,10 @@ internal static class IntegrationTests
                 var legacy = WindowsIntegration.ReadAssociationBackup(backupFile);
                 h.Check("assoc backup: reads the single-ProgId format of earlier versions",
                     legacy.Count == 1 && legacy[0] is { ProgId: "Hwp.Document.120", PreviousCommand: oldCommand, CreatedExtensionMapping: false });
+                File.WriteAllText(backupFile, "format=2\nentry=Hwp.Document.120\t0\t1\t" + oldCommand);
+                h.Check("assoc backup: reads format 2 strings without treating the command as encoded",
+                    WindowsIntegration.ReadAssociationBackup(backupFile) is
+                    [{ PreviousCommand: oldCommand, PreviousCommandKind: Microsoft.Win32.RegistryValueKind.String }]);
                 File.Delete(backupFile);
 
                 // 여러 ProgId를 감싼 뒤 끄면 모두 되돌린다(테스트 레지스트리 루트, ProgId마다 호출).

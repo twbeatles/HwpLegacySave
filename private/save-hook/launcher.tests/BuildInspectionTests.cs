@@ -85,7 +85,7 @@ internal static class BuildInspectionTests
             }
             else
             {
-                Console.WriteLine("  SKIP  inspect: Hangul 2022 12.0.0.4645 is not installed");
+                h.Skip("inspect: Hangul 2022 12.0.0.4645 is not installed");
             }
 
             var compatible = new HwpBuildInfo(HwpBuildKind.Managed, "13.0.0.1", "한글 2024", true, Guid.NewGuid(), "v4.0.30319", 0x06000250, null)
@@ -177,7 +177,7 @@ internal static class BuildInspectionTests
             }
             else
             {
-                Console.WriteLine("  SKIP  inspect: Hangul 2024 13.0.0.711 is not installed");
+                h.Skip("inspect: Hangul 2024 13.0.0.711 is not installed");
             }
 
             // 실설치본: 한글 2024 13.0.0.4288(2026-11 업데이트)은 대상 메서드가 Hwp.HwpEditorFrame으로 옮겨졌다.
@@ -199,7 +199,7 @@ internal static class BuildInspectionTests
             }
             else
             {
-                Console.WriteLine("  SKIP  inspect: Hangul 2024 13.0.0.4288 is not installed");
+                h.Skip("inspect: Hangul 2024 13.0.0.4288 is not installed");
             }
 
             // 실설치본: 한글 2018(10.0.0.14945)은 검증 목록에 등록되어 실험 스위치 없이 verified 모드로 동작한다.
@@ -226,7 +226,7 @@ internal static class BuildInspectionTests
             }
             else
             {
-                Console.WriteLine("  SKIP  inspect: Hangul 2018 10.0.0.14945 is not installed");
+                h.Skip("inspect: Hangul 2018 10.0.0.14945 is not installed");
             }
 
             h.Check("inspect: the 2022 type name is searched first and the 2024 type name is also searched",
@@ -255,7 +255,7 @@ internal static class BuildInspectionTests
             }
             else
             {
-                Console.WriteLine("  SKIP  catalog: profiler/Target.h not found next to the test output");
+                h.Skip("catalog: profiler/Target.h not found next to the test output");
             }
             h.Check("structure: same signature without edition check and HWPX path is not hooked",
                 SaveHookLauncher.EvaluateStructure(compatible with { TargetCalls = ["IsNullOrEmpty", "EndsWith"] }, "AA", true) is

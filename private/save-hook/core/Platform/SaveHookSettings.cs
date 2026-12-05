@@ -88,18 +88,40 @@ public static class SaveHookSettings
     public static void WriteCompatibleEnabled(bool enabled, string? settingsDirectory = null) =>
         WriteSettingAtomic(GetCompatibleModeFilePath(settingsDirectory), enabled ? "on" : "off", settingsDirectory);
 
-    public static string? ReadSelectedPathRaw(string? settingsDirectory = null)
+    internal static string GetPathPreferenceFilePath(string? settingsDirectory = null) =>
+        Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "hwp-path-preference.txt");
+
+    public static string? ReadSelectedPathRaw(string? settingsDirectory = null) =>
+        ReadPathPreference(settingsDirectory).SelectedPath;
+
+    public static bool ReadAutomaticPathEnabled(string? settingsDirectory = null) =>
+        ReadPathPreference(settingsDirectory).Automatic;
+
+    internal static (string? SelectedPath, bool Automatic) ReadPathPreference(string? settingsDirectory = null)
     {
         try
         {
-            string path = ReadSettingText(GetSelectedPathFilePath(settingsDirectory)).Trim();
-            if (path.Length == 0)
-                throw new InvalidDataException("저장한 한글 경로가 비어 있습니다. 사용할 경로를 다시 지정하세요.");
-            return path;
-        }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return null;
+            string? preference = ReadOptionalSetting(GetPathPreferenceFilePath(settingsDirectory));
+            if (preference is not null)
+            {
+                if (preference == "auto") return (null, true);
+                if (preference == "unset") return (null, false);
+                if (preference.StartsWith("manual:", StringComparison.Ordinal) &&
+                    !string.IsNullOrWhiteSpace(preference.Substring("manual:".Length)))
+                    return (preference.Substring("manual:".Length).Trim(), false);
+                throw new InvalidDataException("저장한 한글 경로 설정이 올바르지 않습니다. 사용할 경로를 다시 지정하세요.");
+            }
+
+            string? legacyPath = ReadOptionalSetting(GetSelectedPathFilePath(settingsDirectory));
+            if (legacyPath is not null)
+            {
+                if (legacyPath.Length == 0)
+                    throw new InvalidDataException("저장한 한글 경로가 비어 있습니다. 사용할 경로를 다시 지정하세요.");
+                return (legacyPath, false);
+            }
+
+            string legacyAuto = Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "hwp-path-auto.txt");
+            return (null, string.Equals(ReadPathFile(legacyAuto), "on", StringComparison.Ordinal));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
         {
@@ -107,17 +129,16 @@ public static class SaveHookSettings
         }
     }
 
-    private static string GetAutomaticPathFilePath(string? settingsDirectory) =>
-        Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "hwp-path-auto.txt");
-
-    public static bool ReadAutomaticPathEnabled(string? settingsDirectory = null) =>
-        string.Equals(ReadPathFile(GetAutomaticPathFilePath(settingsDirectory)), "on", StringComparison.Ordinal);
+    private static string? ReadOptionalSetting(string path)
+    {
+        try { return ReadSettingText(path).Trim(); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
 
     public static void WriteAutomaticPath(string? settingsDirectory = null)
     {
-        WriteSettingAtomic(GetAutomaticPathFilePath(settingsDirectory), "on", settingsDirectory);
-        WriteSelectedPath(null, settingsDirectory);
         TryWriteDetectedPath(null, settingsDirectory);
+        WriteSettingAtomic(GetPathPreferenceFilePath(settingsDirectory), "auto", settingsDirectory);
     }
 
     /// <summary>
@@ -162,21 +183,8 @@ public static class SaveHookSettings
 
     public static void WriteSelectedPath(string? hwpPath, string? settingsDirectory = null)
     {
-        string selectedPathFile = GetSelectedPathFilePath(settingsDirectory);
-        if (string.IsNullOrWhiteSpace(hwpPath))
-        {
-            try { File.Delete(selectedPathFile); }
-            catch (DirectoryNotFoundException) { }
-            return;
-        }
-        WriteSettingAtomic(selectedPathFile, hwpPath!, settingsDirectory);
-        TryDeleteAutomaticPreference(settingsDirectory);
-    }
-
-    private static void TryDeleteAutomaticPreference(string? settingsDirectory)
-    {
-        try { File.Delete(GetAutomaticPathFilePath(settingsDirectory)); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { }
+        string preference = string.IsNullOrWhiteSpace(hwpPath) ? "unset" : "manual:" + hwpPath;
+        WriteSettingAtomic(GetPathPreferenceFilePath(settingsDirectory), preference, settingsDirectory);
     }
 
     /// <summary>
@@ -228,13 +236,18 @@ public static class SaveHookSettings
         try
         {
             File.WriteAllText(temporaryFile, value);
-            if (File.Exists(path))
+            for (int attempt = 0; ; attempt++)
             {
-                File.Replace(temporaryFile, path, destinationBackupFileName: null);
-            }
-            else
-            {
-                File.Move(temporaryFile, path);
+                try
+                {
+                    if (File.Exists(path)) File.Replace(temporaryFile, path, destinationBackupFileName: null);
+                    else File.Move(temporaryFile, path);
+                    break;
+                }
+                catch (IOException error) when (attempt < 4 && ((error.HResult & 0xffff) is 2 or 32 or 80 or 183))
+                {
+                    System.Threading.Thread.Sleep(40 * (attempt + 1));
+                }
             }
         }
         finally

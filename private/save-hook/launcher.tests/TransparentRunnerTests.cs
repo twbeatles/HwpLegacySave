@@ -125,8 +125,8 @@ internal static class TransparentRunnerTests
             Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(
                     HookedPlan(), true, false, [])),
                 settled: (_, _) => Task.FromResult(RunningHangulState.OtherInstallation)));
-        h.Check("transparent run: another installation exits quietly with a notice",
-            other.ExitCode == 0 && other.NoticeMessage is not null && other.NoticeMessage.Contains("다른 한글"));
+        h.Check("transparent run: another installation reports a blocked launch",
+            other.ExitCode == 5 && other.NoticeMessage is not null && other.NoticeMessage.Contains("다른 한글"));
 
         // 감사 ISSUE-001: 후킹하지 않는 실행(OFF)은 다른 설치본이 떠 있어도 문서를 연다.
         int offLaunches = 0;
@@ -152,7 +152,7 @@ internal static class TransparentRunnerTests
                 settled: (_, _) => Task.FromResult(RunningHangulState.OtherInstallation),
                 launched: () => hookedLaunches++));
         h.Check("transparent run: a hooked plan still refuses another installation without launching",
-            hookedOther.NoticeMessage is not null && hookedLaunches == 0);
+            hookedOther.ExitCode == 5 && hookedOther.NoticeMessage is not null && hookedLaunches == 0);
 
         // 감사 갭: 동시에 연 문서마다 설치 선택 창이 뜨지 않게 한다.
         {

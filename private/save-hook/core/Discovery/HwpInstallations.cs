@@ -120,7 +120,7 @@ public static class HwpInstallations
     internal static LaunchPathResolution ResolveLaunchPath(CancellationToken cancellationToken,
         string? settingsDirectory = null, Func<CancellationToken, IReadOnlyList<string>>? discover = null)
     {
-        string? selected = SaveHookSettings.ReadSelectedPathRaw(settingsDirectory);
+        var (selected, automatic) = SaveHookSettings.ReadPathPreference(settingsDirectory);
         if (selected is not null)
         {
             string path = TryValidateSavedPath(selected, cancellationToken) ??
@@ -128,7 +128,6 @@ public static class HwpInstallations
             return new(path, false, []);
         }
 
-        bool automatic = SaveHookSettings.ReadAutomaticPathEnabled(settingsDirectory);
         if (automatic)
         {
             string? cached = SaveHookSettings.ReadDetectedPathRaw(settingsDirectory);

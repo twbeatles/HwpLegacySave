@@ -37,7 +37,9 @@ public partial class App : Application
                     Shutdown(1);
                     return;
                 }
-                _ = new MainWindow(smoke: true);
+                var window = new MainWindow(smoke: true);
+                if (window.VerifyButton.Visibility != Visibility.Visible)
+                    throw new InvalidOperationException("File format verification is hidden at startup.");
                 new TransparentProgress(Dispatcher, TimeSpan.FromSeconds(2)).Close();
                 // TransparentRunner.RunAsync의 ConfigureAwait(false) 이후 스레드풀(MTA)에서
                 // UI 스레드(STA)로 마샬링해 InstallationChoiceWindow를 생성할 수 있는지 검증한다.
@@ -153,9 +155,7 @@ public partial class App : Application
             string launcher = Path.Combine(installDir, "HwpSaveHook.exe");
             try
             {
-                string arguments = string.Join(" ", forwardedArgs.Select(UpdateInstaller.QuoteArgument));
-                using Process? restarted = Process.Start(new ProcessStartInfo(launcher, arguments)
-                    { UseShellExecute = false, WorkingDirectory = installDir });
+                using Process? restarted = Process.Start(UpdateInstaller.CreateRelaunchStartInfo(installDir, forwardedArgs));
             }
             catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
             {

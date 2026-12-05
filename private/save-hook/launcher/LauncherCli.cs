@@ -41,11 +41,27 @@ internal static class LauncherCli
 
         string command = args[0];
         if (command is "update-keygen" or "update-sign" or "update-verify") return UpdateCommands.Run(command, args[1..]);
-        if (command == "list") return InstallDiagnostics.ListInstallations();
+        if (command == "list")
+        {
+            if (args.Length == 1) return InstallDiagnostics.ListInstallations();
+            Console.Error.WriteLine("Usage: hwp-save-hook list");
+            return 2;
+        }
         if (command == "export-hwp") return ExportCommand.ExportHwp(args);
         if (command is not ("plan" or "launch" or "inspect"))
         {
             Console.Error.WriteLine(Usage);
+            return 2;
+        }
+
+        if (command == "inspect")
+        {
+            if (args.Length == 1) return InstallDiagnostics.Inspect(null);
+            if (args is [_, "--hwp", string path] && !string.IsNullOrWhiteSpace(path) &&
+                !path.StartsWith("--", StringComparison.Ordinal))
+                return InstallDiagnostics.Inspect(path);
+
+            Console.Error.WriteLine("Usage: hwp-save-hook inspect [--hwp EXE_OR_SHORTCUT_OR_FOLDER]");
             return 2;
         }
 
@@ -109,8 +125,6 @@ internal static class LauncherCli
 
         // 프로파일러 기본 경로: 런처 실행 파일 옆 profiler/HwpSaveHookProfiler.dll
         profiler ??= SaveHookLauncher.DefaultProfilerPath;
-
-        if (command == "inspect") return InstallDiagnostics.Inspect(hwp);
 
         LaunchPlan? plan;
         try
@@ -189,6 +203,7 @@ internal static class LauncherCli
                 if (state is RejitStatus.Failed or RejitStatus.ProcessExited or RejitStatus.NotObserved)
                 {
                     output["status"] = state == RejitStatus.ProcessExited ? "process-exited" : "profiling-unconfirmed";
+                    if (state == RejitStatus.ProcessExited) output["processExitCode"] = process.ExitCode;
                     InstallDiagnostics.WriteJson(output);
                     return 5;
                 }
@@ -199,6 +214,7 @@ internal static class LauncherCli
                 if (process.WaitForExit(300))
                 {
                     output["status"] = "process-exited";
+                    output["processExitCode"] = process.ExitCode;
                     InstallDiagnostics.WriteJson(output);
                     return 5;
                 }

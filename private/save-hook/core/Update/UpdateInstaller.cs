@@ -760,6 +760,13 @@ public static class UpdateInstaller
         }
     }
 
+    internal static ProcessStartInfo CreateRelaunchStartInfo(string directory, IEnumerable<string> forwardedArgs) =>
+        new(Path.Combine(directory, RequiredFiles[0]), string.Join(" ", forwardedArgs.Select(QuoteArgument)))
+        {
+            UseShellExecute = false,
+            WorkingDirectory = directory,
+        };
+
     // Windows CommandLineToArgvW 규칙에 맞춘 인용.
     internal static string QuoteArgument(string argument)
     {

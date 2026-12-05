@@ -25,7 +25,7 @@ public partial class MainWindow
 {
         private async void Launch_Click(object sender, RoutedEventArgs e)
         {
-            await Start(_useHook && _plan?.Hooked == true);
+            await Start();
         }
 
         private bool RefreshMode()
@@ -57,13 +57,16 @@ public partial class MainWindow
             return _allowCompatible != previousCompatible;
         }
 
-        private async Task RefreshPlanAsync(string hwpPath)
+        private async Task<bool> RefreshPlanAsync(string hwpPath)
         {
+            bool refreshed = false;
             await RunOperation(async () =>
             {
                 LaunchPlan updated = await HwpInstallations.InspectWithTimeoutAsync(_ => CreatePlan(hwpPath));
                 ShowPlan(updated, _isManualPath);
+                refreshed = true;
             });
+            return refreshed;
         }
 
         private void ModeChanged(object sender, RoutedEventArgs e)
@@ -112,16 +115,14 @@ public partial class MainWindow
                 return;
             }
 
-            if (_plan is LaunchPlan current)
-            {
-                await RefreshPlanAsync(current.HwpPath);
-            }
+            if (_plan is LaunchPlan current && !await RefreshPlanAsync(current.HwpPath)) return;
+
             ActivityStatus.Text = selected
                 ? "검증되지 않은 버전에도 시도합니다. 저장한 뒤 파일 형식을 꼭 확인하세요."
                 : "검증된 한글 빌드에서만 HWP 저장 모드를 사용합니다.";
         }
 
-        private async Task Start(bool useHook)
+        private async Task Start()
         {
             if (_plan is not LaunchPlan selected) return;
             await RunOperation(async () =>
@@ -130,26 +131,30 @@ public partial class MainWindow
                 // 창을 열어 둔 사이 다른 런처에서 경로나 모드를 바꿨을 수 있다.
                 bool expectedMode = _useHook;
                 bool expectedCompatible = _allowCompatible;
-                var (plan, changedPath, modeChanged) = await HwpInstallations.InspectWithTimeoutAsync(token =>
+                bool wasManual = _isManualPath;
+                var (plan, changedPath, selectionChanged, needsReview) = await HwpInstallations.InspectWithTimeoutAsync(token =>
                 {
                     bool savedMode = SaveHookSettings.ReadHookEnabled();
                     bool savedCompatible = SaveHookSettings.ReadCompatibleEnabled();
                     string? savedPath = SaveHookSettings.ReadSelectedPathRaw();
-                    if (savedPath is not null && !FileIdentity.SameFile(savedPath, selected.HwpPath))
-                        return ((LaunchPlan?)null, savedPath, false);
+                    if ((savedPath is null && wasManual) ||
+                        (savedPath is not null && !FileIdentity.SameFile(savedPath, selected.HwpPath)))
+                        return ((LaunchPlan?)null, savedPath, true, false);
                     if (savedMode != expectedMode || savedCompatible != expectedCompatible)
-                        return ((LaunchPlan?)null, (string?)null, true);
+                        return ((LaunchPlan?)null, (string?)null, false, true);
                     string? path = HwpInstallations.FindPreferred(selected.HwpPath, token);
                     if (path is null) throw new InvalidOperationException("선택한 한글 실행 파일을 찾을 수 없습니다.");
-                    return ((LaunchPlan?)CreatePlan(path, forceNormal: !useHook), (string?)null, false);
+                    var (currentPlan, modeChanged) = SaveHookLauncher.RecheckLaunchPlan(
+                        selected, savedMode, forceNormal => CreatePlan(path, forceNormal));
+                    return ((LaunchPlan?)currentPlan, (string?)null, false, modeChanged);
                 });
-                if (changedPath is not null)
+                if (selectionChanged)
                 {
                     ShowPlan(null, manual: false);
-                    HwpPath.Text = changedPath;
+                    HwpPath.Text = changedPath ?? "";
                     throw new InvalidOperationException("지정한 한글 경로가 바뀌었습니다. [다시 찾기]를 누른 뒤 다시 시도하세요.");
                 }
-                if (modeChanged || plan is null)
+                if (plan is null)
                 {
                     bool compatibleChanged = RefreshMode();
                     if (compatibleChanged)
@@ -159,20 +164,21 @@ public partial class MainWindow
                     }
                     throw new InvalidOperationException("HWP 저장 모드 설정이 바뀌었습니다. 스위치를 확인한 뒤 다시 시도하세요.");
                 }
-                _logPath = null;
-                LogButton.Visibility = Visibility.Collapsed;
-                VerifyButton.Visibility = Visibility.Collapsed;
-                if (useHook && !plan.Hooked)
+                if (needsReview)
                 {
-                    _plan = plan;
-                    BuildStatus.Text = DescribeBuild(plan);
-                    ActivityStatus.Text = "한글을 시작하지 않았습니다.";
+                    ShowPlan(plan, wasManual);
+                    ActivityStatus.Text = "한글의 적용 가능 상태가 바뀌었습니다. 실행 모드를 확인한 뒤 다시 누르세요.";
                     return;
                 }
 
-                string? log = useHook ? RejitLog.NewPath() : null;
+                _logPath = null;
+                LogButton.Visibility = Visibility.Collapsed;
+                string? log = plan.Hooked ? RejitLog.NewPath() : null;
                 Process process = await Task.Run(() => UpdateTransaction.UseRuntimeFiles(AppDomain.CurrentDomain.BaseDirectory,
                     () => SaveHookLauncher.Launch(plan, profilerLog: log)));
+                _observation?.Cancel();
+                _observation = null;
+                ProfilingStatus.Visibility = Visibility.Collapsed;
                 if (log is null)
                 {
                     using (process)
@@ -184,8 +190,8 @@ public partial class MainWindow
                     return;
                 }
 
-                ActivityStatus.Text = "한글이 시작됐습니다. HWP 저장 준비를 확인하는 중입니다.";
-                _observation?.Cancel();
+                ActivityStatus.Text = "한글이 시작됐습니다.";
+                SetProfilingStatus("HWP 저장 준비를 확인하는 중입니다.");
                 var observation = new CancellationTokenSource();
                 _observation = observation;
                 bool continueObserving = false;
@@ -221,7 +227,7 @@ public partial class MainWindow
             catch (OperationCanceledException) when (observation.IsCancellationRequested) { }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)
             {
-                if (_observation == observation) ActivityStatus.Text = $"HWP 저장 상태를 확인하지 못했습니다. {error.Message}";
+                if (_observation == observation) SetProfilingStatus($"HWP 저장 상태를 확인하지 못했습니다. {error.Message}");
             }
             finally { EndObservation(process, observation); }
         }
@@ -233,18 +239,23 @@ public partial class MainWindow
             process.Dispose();
         }
 
+        private void SetProfilingStatus(string message)
+        {
+            ProfilingStatus.Text = message;
+            ProfilingStatus.Visibility = Visibility.Visible;
+        }
+
         private void ShowRejitStatus(RejitStatus status, string log)
         {
             _logPath = File.Exists(log) ? log : null;
             LogButton.Visibility = _logPath is null ? Visibility.Collapsed : Visibility.Visible;
-            VerifyButton.Visibility = LogButton.Visibility;
-            ActivityStatus.Text = status switch
+            SetProfilingStatus(status switch
             {
                 RejitStatus.RequestAccepted => "HWP 저장 요청이 접수됐습니다. 첫 저장에서 적용 결과를 확인합니다.",
                 RejitStatus.Applied => "이 한글 프로세스에 HWP 저장 모드가 적용됐습니다.",
                 RejitStatus.Failed => "HWP 저장 모드 적용에 실패했습니다. 실행 로그와 실제 저장 형식을 확인하세요.",
                 RejitStatus.ProcessExited => "시작한 한글이 HWP 저장 모드 적용 확인 전에 종료됐습니다.",
-                _ => "HWP 저장 모드가 아직 확인되지 않았습니다. 한글의 저장 형식을 확인하세요."
-            };
+                _ => "HWP 저장 모드가 아직 확인되지 않았습니다. 한글의 저장 형식을 확인해 주세요."
+            });
         }
 }

@@ -23,6 +23,17 @@ using HwpSaveHook.Launcher.Update;
 /// <summary>HWPX-HWP 변환 명령. LauncherCli에서 분리.</summary>
 internal static class ExportCommand
 {
+        internal const string ExportWorkspaceVariable = "HWPSAVEHOOK_EXPORT_WORKSPACE";
+
+        internal static string? GetWorkRoot()
+        {
+            string? folder = Environment.GetEnvironmentVariable(ExportWorkspaceVariable);
+            if (string.IsNullOrWhiteSpace(folder)) return null;
+            if (!Path.IsPathFullyQualified(folder))
+                throw new ArgumentException($"{ExportWorkspaceVariable} requires an absolute path.");
+            return Path.Combine(Path.GetFullPath(folder), "exports");
+        }
+
         internal static int ExportHwp(string[] args)
         {
             if (args.Length != 3)
@@ -34,7 +45,12 @@ internal static class ExportCommand
             try
             {
                 using var cancellation = new CancellationTokenSource();
-                _ = Task.Run(HwpxExport.CleanupAbandonedExports);
+                string? workRoot = GetWorkRoot();
+                _ = Task.Run(() =>
+                {
+                    if (workRoot is null) HwpxExport.CleanupAbandonedExports();
+                    else HwpxExport.CleanupAbandonedExports(workRoot);
+                });
                 ConsoleCancelEventHandler cancel = (_, e) =>
                 {
                     e.Cancel = true;
@@ -47,7 +63,7 @@ internal static class ExportCommand
                     var worker = new ProcessStartInfo(host);
                     if (string.Equals(Path.GetFileNameWithoutExtension(host), "dotnet", StringComparison.OrdinalIgnoreCase))
                         worker.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
-                    HwpxExportResult result = HwpxExport.ExportAsync(args[1], args[2], worker, cancellation.Token).GetAwaiter().GetResult();
+                    HwpxExportResult result = HwpxExport.ExportAsync(args[1], args[2], worker, cancellation.Token, workRoot).GetAwaiter().GetResult();
                     Console.Error.WriteLine(result.Version is null ? "Hancom automation version unavailable." : $"Hancom automation {result.Version}");
                     if (result.CleanupWarning is not null) Console.Error.WriteLine(result.CleanupWarning);
                 }

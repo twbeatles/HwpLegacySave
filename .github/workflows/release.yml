@@ -3,7 +3,7 @@ name: Release
 # v* 태그를 올리면 배포 ZIP을 빌드하고, 서명된 업데이트 매니페스트를 릴리스와 main의 updates/latest.json에 게시한다.
 # 필요한 저장소 Secret: HWPSAVEHOOK_UPDATE_PRIVATE_KEY (hwp-save-hook update-keygen이 만든 PKCS#8 base64)
 
-# 릴리스는 반드시 main에 포함된 vX.Y.Z 태그 푸시로만 트리거한다.
+# v* 태그 푸시로 실행하며 main에 포함된 vX.Y.Z만 게시한다.
 on:
   push:
     tags:
@@ -29,6 +29,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Require a tag from main
+        shell: pwsh
+        run: |
+          git fetch origin main
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch main" }
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Release tag commit must be contained in main" }
+
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
@@ -37,8 +45,8 @@ jobs:
         shell: pwsh
         run: |
           if (-not $env:HWPSAVEHOOK_UPDATE_PRIVATE_KEY) { throw "HWPSAVEHOOK_UPDATE_PRIVATE_KEY secret is required" }
-          $version = '${{ github.ref_name }}'.TrimStart('v')
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Tag must use vX.Y.Z: ${{ github.ref_name }}" }
+          if ($env:GITHUB_REF_NAME -notmatch '^v\d+\.\d+\.\d+$') { throw "Tag must use vX.Y.Z: $env:GITHUB_REF_NAME" }
+          $version = $env:GITHUB_REF_NAME.Substring(1)
           [xml]$props = Get-Content private/save-hook/Directory.Build.props
           $configured = $props.Project.PropertyGroup.Version
           if ($configured -ne $version) { throw "Tag $version does not match Directory.Build.props Version $configured" }
@@ -92,6 +100,6 @@ jobs:
           git add updates/latest.json
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) { exit 0 }
-          git commit -m "chore: publish update manifest for ${{ github.ref_name }} [skip ci]"
+          git commit -m "chore: publish update manifest for $env:GITHUB_REF_NAME [skip ci]"
           git pull --rebase origin main
           git push origin HEAD:main

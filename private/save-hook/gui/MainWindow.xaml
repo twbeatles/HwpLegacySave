@@ -181,8 +181,12 @@
                         ToolTip="한글 오토메이션으로 HWPX 문서를 새 HWP 파일로 내보냅니다." />
             </StackPanel>
             <Border Background="#E9EFF8" CornerRadius="8" Padding="13" Margin="0,16,0,0">
-                <TextBlock x:Name="ActivityStatus" Foreground="{StaticResource Ink}" TextWrapping="Wrap"
-                           AutomationProperties.LiveSetting="Polite" />
+                <StackPanel>
+                    <TextBlock x:Name="ActivityStatus" Foreground="{StaticResource Ink}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="ProfilingStatus" Foreground="{StaticResource Ink}" TextWrapping="Wrap"
+                               Margin="0,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
             </Border>
             <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                 <Button x:Name="CancelOperationButton" Content="작업 취소" Click="CancelOperation_Click"
@@ -191,8 +195,7 @@
                         Style="{StaticResource LauncherButton}"
                         Visibility="Collapsed" />
                 <Button x:Name="VerifyButton" Content="저장 파일 형식 확인" Click="Verify_Click"
-                        Style="{StaticResource LauncherButton}" Margin="9,0,0,0"
-                        Visibility="Collapsed" />
+                        Style="{StaticResource LauncherButton}" Margin="9,0,0,0" />
             </StackPanel>
         </StackPanel>
     </StackPanel>

@@ -93,6 +93,35 @@ internal static class GatePlanTests
                 h.Check("plan: profiler present + hash match -> hooked, env populated",
                     planHook.Hooked && planHook.Reason == "explicit-hash-match" && planHook.ProfilerEnvironment.Count > 0);
 
+                LaunchPlan CreateLatest(bool forceNormal) =>
+                    SaveHookLauncher.CreatePlan(fakeHwp, presentProfiler, SaveHookLauncher.ProfilerClsid,
+                        ClrKind.Auto, realHash, forceRunWithoutHook: forceNormal);
+                var upgraded = SaveHookLauncher.RecheckLaunchPlan(planNoProfiler, true, CreateLatest);
+                h.Check("GUI launch: newly available hook requires review instead of forcing normal mode",
+                    upgraded is { ModeChanged: true, Plan.Hooked: true });
+                var reviewed = SaveHookLauncher.RecheckLaunchPlan(upgraded.Plan, true, CreateLatest);
+                h.Check("GUI launch: a reviewed current plan keeps the hook",
+                    reviewed is { ModeChanged: false, Plan.Hooked: true });
+                var disabled = SaveHookLauncher.RecheckLaunchPlan(planHook, false, CreateLatest);
+                h.Check("GUI launch: the user's OFF setting still forces normal mode",
+                    disabled is { ModeChanged: false, Plan.Hooked: false, Plan.Reason: "forced-no-hook" });
+
+                using var releaseInspection = new ManualResetEventSlim();
+                bool refreshTimedOut = false;
+                try
+                {
+                    await HwpInstallations.InspectWithTimeoutAsync(token =>
+                    {
+                        releaseInspection.Wait(token);
+                        return CreateLatest(false);
+                    }, timeout: TimeSpan.FromMilliseconds(80));
+                }
+                catch (TimeoutException) { refreshTimedOut = true; }
+
+                var afterTimeout = SaveHookLauncher.RecheckLaunchPlan(planNoProfiler, true, CreateLatest);
+                h.Check("GUI launch: a timed-out refresh cannot turn a later supported plan into normal mode",
+                    refreshTimedOut && afterTimeout is { ModeChanged: true, Plan.Hooked: true });
+
                 // 해시 불일치면 프로파일러가 있어도 후킹 안 함.
                 var planMismatch = SaveHookLauncher.CreatePlan(fakeHwp, presentProfiler, SaveHookLauncher.ProfilerClsid, ClrKind.Auto, SaveHookLauncher.DefaultExpectedSha256);
                 h.Check("plan: hash mismatch -> not hooked even with profiler present",

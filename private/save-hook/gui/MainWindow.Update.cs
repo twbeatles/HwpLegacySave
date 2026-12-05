@@ -155,7 +155,9 @@ public partial class MainWindow
                     // 연동을 켜 둔 사용자에게서 한컴 업데이트·기본 앱 변경으로 풀린 한글 문서 연결을 다시 감싼다.
                     repaired = WindowsIntegration.RepairFileAssociation(launcherExe);
                 }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or InvalidOperationException) { }
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+                                              or SecurityException or InvalidOperationException) { }
+                if (_shutdown.IsCancellationRequested) return;
                 Dispatcher.BeginInvoke(new Action(() => RefreshIntegrationControls(launcherExe, repaired)));
             });
         }
@@ -230,30 +232,32 @@ public partial class MainWindow
             RefreshIntegrationStatus();
         }
 
-        private void AssocChanged(object sender, RoutedEventArgs e)
+        private async void AssocChanged(object sender, RoutedEventArgs e)
         {
             if (_isUpdatingUi || _busy) return;
             bool enable = AssocSwitch.IsChecked == true;
             string launcherExe = WindowsIntegration.GetCurrentLauncherExecutablePath();
 
-            try
+            await RunOperation(async () =>
             {
-                if (enable)
+                ActivityStatus.Text = "한글 문서 연결을 변경하는 중입니다.";
+                try
                 {
-                    WindowsIntegration.EnableFileAssociation(launcherExe);
-                    ActivityStatus.Text = "이제 탐색기에서 한글 문서를 더블클릭하면 자동으로 HWP 저장 모드가 적용됩니다.";
+                    await Task.Run(() =>
+                    {
+                        if (enable) WindowsIntegration.EnableFileAssociation(launcherExe);
+                        else WindowsIntegration.DisableFileAssociation();
+                    });
+                    ActivityStatus.Text = enable
+                        ? "한글 문서 더블클릭 연동을 켰습니다."
+                        : "한글 문서 더블클릭 연동을 해제했습니다.";
                 }
-                else
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+                                              or SecurityException or InvalidOperationException)
                 {
-                    WindowsIntegration.DisableFileAssociation();
-                    ActivityStatus.Text = ".hwp 파일 더블클릭 연동을 해제하고 원래 한글 설정으로 복구했습니다.";
+                    ActivityStatus.Text = $"한글 문서 연결을 변경하지 못했습니다. {error.Message}";
                 }
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or InvalidOperationException)
-            {
-                ActivityStatus.Text = $".hwp 파일 연결을 변경하지 못했습니다. {error.Message}";
-            }
-
-            RefreshIntegrationStatus();
+                RefreshIntegrationStatus();
+            });
         }
 }

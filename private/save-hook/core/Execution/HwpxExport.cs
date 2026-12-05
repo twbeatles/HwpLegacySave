@@ -28,25 +28,25 @@ public static class HwpxExport
     private static string WorkRoot => Path.Combine(SaveHookSettings.DefaultSettingsDirectory, "exports");
 
     public static Task<HwpxExportResult> ExportAsync(string sourcePath, string destinationPath, ProcessStartInfo worker,
-        CancellationToken cancellationToken = default) =>
-        Task.Run(() => Export(sourcePath, destinationPath, worker, cancellationToken), cancellationToken);
+        CancellationToken cancellationToken = default, string? workRoot = null) =>
+        Task.Run(() => Export(sourcePath, destinationPath, worker, cancellationToken, workRoot ?? WorkRoot), cancellationToken);
 
     // GUI와 CLI 모두 자신을 도우미로 실행한다. COM은 도우미의 STA에서만 사용한다.
-    public static int RunWorker(string[] args)
+    public static int RunWorker(string[] args, string? workRoot = null)
     {
-        try { return RunWorkerCore(args); }
+        try { return RunWorkerCore(args, workRoot ?? WorkRoot); }
         catch (Exception error) when (IsCleanupFailure(error)) { return 2; }
     }
 
-    private static int RunWorkerCore(string[] args)
+    private static int RunWorkerCore(string[] args, string workRoot)
     {
         if (args.Length != 4) return 2;
         string response = Path.GetFullPath(args[2]);
         string? directory = Path.GetDirectoryName(response);
         if (Path.GetFileName(response) != "response" || directory is null ||
             !Guid.TryParseExact(Path.GetFileName(directory), "N", out Guid job) ||
-            !string.Equals(Path.GetDirectoryName(directory), WorkRoot, StringComparison.OrdinalIgnoreCase) ||
-            IsReparsePoint(WorkRoot) || IsReparsePoint(directory) || IsReparsePoint(Path.Combine(directory, LeaseName)))
+            !string.Equals(Path.GetDirectoryName(directory), workRoot, StringComparison.OrdinalIgnoreCase) ||
+            IsReparsePoint(workRoot) || IsReparsePoint(directory) || IsReparsePoint(Path.Combine(directory, LeaseName)))
             return 2;
 
         using var lease = OpenWorkLease(directory);
@@ -154,7 +154,7 @@ public static class HwpxExport
     }
 
     private static HwpxExportResult Export(string sourcePath, string destinationPath, ProcessStartInfo start,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string workRoot)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string source = Path.GetFullPath(sourcePath);
@@ -164,7 +164,7 @@ public static class HwpxExport
             throw new ArgumentException("내보낼 파일의 확장자는 .hwp여야 합니다.");
 
         Guid job = Guid.NewGuid();
-        string work = Path.Combine(WorkRoot, job.ToString("N"));
+        string work = Path.Combine(workRoot, job.ToString("N"));
         Directory.CreateDirectory(work);
         bool cleanLocalWork = true;
         try
@@ -256,6 +256,8 @@ public static class HwpxExport
         Path.Combine(directory, $".hwp-export-{job:N}.tmp");
 
     public static void CleanupAbandonedExports() => CleanupAbandonedExports(WorkRoot, DateTime.UtcNow);
+
+    public static void CleanupAbandonedExports(string workRoot) => CleanupAbandonedExports(workRoot, DateTime.UtcNow);
 
     internal static void CleanupAbandonedExports(string root, DateTime utcNow)
     {
