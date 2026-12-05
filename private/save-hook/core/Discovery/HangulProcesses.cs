@@ -92,6 +92,7 @@ public static class HangulProcesses
             foreach (Process instance in instances)
             {
                 string? path = null;
+                bool accessDenied = false;
                 try
                 {
                     if (instance.SessionId != session || instance.HasExited) continue;
@@ -102,26 +103,47 @@ public static class HangulProcesses
                     if (selectedPath is not null && path is not null && !FileIdentity.SameFile(path, selectedPath))
                         return RunningHangulState.OtherInstallation;
                 }
-                catch (Exception error) when (error is InvalidOperationException or Win32Exception)
+                catch (InvalidOperationException)
                 {
-                    // 종료됐거나 핸들 조회가 거부된 프로세스는 아래 모듈 조회에서 다시 판정한다.
+                    // 스냅샷 이후 종료된 프로세스는 판정 대상에서 제외한다.
+                    continue;
+                }
+                catch (Win32Exception error)
+                {
+                    // 같은 세션의 관리자 권한 Hwp.exe 등 접근 거부만 보수적으로 Unknown 처리하고,
+                    // 프로세스 종료로 인한 ERROR_INVALID_PARAMETER(87) 등은 건너뛴다.
+                    if (error.NativeErrorCode != ErrorAccessDenied) continue;
+                    accessDenied = true;
                 }
 
-                any = true;
-                bool? hooked = HasModule(instance.Id, profilerModuleName, out string? modulePath);
-                if (hooked == false) unhooked = true;
-                if (hooked is null || (selectedPath is not null && path is null)) unknown = true;
+                ModuleLookupResult lookup = LookupModule(instance.Id, profilerModuleName, out string? modulePath);
+                if (lookup == ModuleLookupResult.ProcessExited) continue;
+                bool? hooked = lookup switch
+                {
+                    ModuleLookupResult.Found => true,
+                    ModuleLookupResult.NotFound => false,
+                    _ => null,
+                };
+                bool instanceUnhooked = hooked == false;
+                bool instanceUnknown = accessDenied || hooked is null || (selectedPath is not null && path is null);
+                bool instancePending = false;
                 if (hooked == true && expectedProfilerPath is not null &&
-                    !FileIdentity.SameFileOrContents(modulePath, expectedProfilerPath)) unknown = true;
+                    !FileIdentity.SameFileOrContents(modulePath, expectedProfilerPath)) instanceUnknown = true;
                 if (hooked == true && requireCompilation)
                 {
                     int token = targetToken ?? (path is null ? null : TargetTokenFor(path))
                         ?? SaveHookLauncher.DefaultTargetToken;
                     RejitStatus status = RejitLog.ReadRunning(instance, token);
-                    if (status == RejitStatus.Failed) unhooked = true;
-                    else if (status == RejitStatus.RequestAccepted) pending = true;
-                    else if (status != RejitStatus.Applied) unknown = true;
+                    if (status == RejitStatus.NotObserved && IsProcessExited(instance)) continue;
+                    if (status == RejitStatus.Failed) instanceUnhooked = true;
+                    else if (status == RejitStatus.RequestAccepted) instancePending = true;
+                    else if (status != RejitStatus.Applied) instanceUnknown = true;
                 }
+
+                any = true;
+                unhooked |= instanceUnhooked;
+                unknown |= instanceUnknown;
+                pending |= instancePending;
             }
 
             if (!any) return RunningHangulState.None;
@@ -233,11 +255,35 @@ public static class HangulProcesses
         return token;
     }
 
+    internal enum ModuleLookupResult
+    {
+        Found,
+        NotFound,
+        ProcessExited,
+        Unavailable,
+    }
+
+    private static bool IsProcessExited(Process instance)
+    {
+        try { return instance.HasExited; }
+        catch (InvalidOperationException) { return true; }
+        catch (Win32Exception error) { return error.NativeErrorCode != ErrorAccessDenied; }
+    }
+
     /// <summary>프로세스에 이름이 같은 모듈이 있으면 true, 없으면 false, 읽지 못하면 null.</summary>
     internal static bool? HasModule(int processId, string moduleName) => HasModule(processId, moduleName, out _);
 
     /// <summary>모듈을 찾으면 그 전체 경로도 돌려준다.</summary>
-    internal static bool? HasModule(int processId, string moduleName, out string? modulePath)
+    internal static bool? HasModule(int processId, string moduleName, out string? modulePath) =>
+        LookupModule(processId, moduleName, out modulePath) switch
+        {
+            ModuleLookupResult.Found => true,
+            ModuleLookupResult.NotFound => false,
+            _ => null,
+        };
+
+    /// <summary>종료된 프로세스(ERROR_INVALID_PARAMETER)와 접근 거부를 구분해 모듈 존재 여부를 조회한다.</summary>
+    internal static ModuleLookupResult LookupModule(int processId, string moduleName, out string? modulePath)
     {
         modulePath = null;
         for (int attempt = 0; attempt < 5; attempt++)
@@ -252,31 +298,35 @@ public static class HangulProcesses
                     System.Threading.Thread.Sleep(50);
                     continue;
                 }
-                return null;
+                return error == ErrorInvalidParameter ? ModuleLookupResult.ProcessExited : ModuleLookupResult.Unavailable;
             }
 
             try
             {
                 var entry = new ModuleEntry32 { Size = (uint)Marshal.SizeOf<ModuleEntry32>() };
-                if (!Module32First(snapshot, ref entry)) return null;
+                if (!Module32First(snapshot, ref entry))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    return error == ErrorInvalidParameter ? ModuleLookupResult.ProcessExited : ModuleLookupResult.Unavailable;
+                }
                 do
                 {
                     if (string.Equals(entry.Module, moduleName, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(Path.GetFileName(entry.ExePath), moduleName, StringComparison.OrdinalIgnoreCase))
                     {
                         modulePath = string.IsNullOrWhiteSpace(entry.ExePath) ? null : entry.ExePath;
-                        return true;
+                        return ModuleLookupResult.Found;
                     }
                     entry.Size = (uint)Marshal.SizeOf<ModuleEntry32>();
                 } while (Module32Next(snapshot, ref entry));
-                return false;
+                return ModuleLookupResult.NotFound;
             }
             finally
             {
                 CloseHandle(snapshot);
             }
         }
-        return null;
+        return ModuleLookupResult.Unavailable;
     }
 
     /// <summary>테스트용: 현재 프로세스에서 모듈 판별이 동작하는지 확인한다.</summary>
@@ -304,7 +354,9 @@ public static class HangulProcesses
 
     private const uint SnapModule = 0x00000008;
     private const uint SnapModule32 = 0x00000010;
+    private const int ErrorAccessDenied = 5;
     private const int ErrorBadLength = 24;
+    private const int ErrorInvalidParameter = 87;
     private const int ErrorPartialCopy = 299;
     private static readonly IntPtr InvalidHandle = new(-1);
 

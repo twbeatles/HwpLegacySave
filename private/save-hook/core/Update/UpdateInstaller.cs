@@ -205,6 +205,10 @@ public static class UpdateInstaller
         }
     }
 
+    /// <summary>자동 업데이트 가능한 기본 런처 파일명(HwpSaveHook.exe, 대소문자 무시)인지 확인한다.</summary>
+    public static bool IsExpectedLauncherExecutable(string executablePath) =>
+        string.Equals(Path.GetFileName(executablePath), RequiredFiles[0], StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// 현재 런처를 임시 폴더로 복사해 헬퍼로 실행한다. 호출자는 바로 종료해야 한다.
     /// </summary>
@@ -212,6 +216,8 @@ public static class UpdateInstaller
     {
         if (!IsWorkspace(work, StagingRoot, "update-"))
             throw new InvalidDataException("업데이트 작업 경로가 올바르지 않습니다.");
+        if (!IsExpectedLauncherExecutable(launcherExecutable))
+            throw new InvalidDataException($"실행 파일 이름이 {RequiredFiles[0]}여야 자동 업데이트할 수 있습니다.");
         if (!string.Equals(NormalizeDirectory(installDirectory), NormalizeDirectory(Path.GetDirectoryName(launcherExecutable)!),
                 StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("실행 중인 런처의 설치 폴더가 일치하지 않습니다.");
@@ -219,7 +225,7 @@ public static class UpdateInstaller
         File.WriteAllText(Path.Combine(work, "installation"), NormalizeDirectory(installDirectory));
         string helperDir = Path.Combine(work, "helper");
         Directory.CreateDirectory(helperDir);
-        string helper = Path.Combine(helperDir, Path.GetFileName(launcherExecutable));
+        string helper = Path.Combine(helperDir, RequiredFiles[0]);
         File.Copy(launcherExecutable, helper);
         string config = launcherExecutable + ".config";
         if (File.Exists(config)) File.Copy(config, helper + ".config");
@@ -255,7 +261,8 @@ public static class UpdateInstaller
             string work = Path.GetDirectoryName(helperDirectory)!;
             if (!IsWorkspace(work, StagingRoot, "update-"))
                 throw new InvalidDataException("업데이트 작업 경로가 올바르지 않습니다.");
-            if (Path.GetFileName(helperDirectory) != "helper" || Path.GetFileName(helper) != RequiredFiles[0])
+            if (!string.Equals(Path.GetFileName(helperDirectory), "helper", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetFileName(helper), RequiredFiles[0], StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("업데이트 도우미 실행 경로가 올바르지 않습니다.");
 
             // 부모 PID가 재사용되면 기다리지 않는다. 설치본이 도우미와 같은지 잠금 안에서 확인한다.
@@ -434,8 +441,13 @@ public static class UpdateInstaller
 
     internal static int CountOtherLauncherProcesses(string executable, string processName)
     {
-        int self;
-        using (Process current = Process.GetCurrentProcess()) self = current.Id;
+        const int errorAccessDenied = 5;
+        int self, session;
+        using (Process current = Process.GetCurrentProcess())
+        {
+            self = current.Id;
+            session = current.SessionId;
+        }
         Process[] processes;
         try { processes = Process.GetProcessesByName(processName); }
         catch (InvalidOperationException) { return 0; }
@@ -446,11 +458,23 @@ public static class UpdateInstaller
             {
                 try
                 {
-                    if (process.Id == self || process.HasExited) continue;
+                    if (process.Id == self || process.SessionId != session || process.HasExited) continue;
                     string? path = HwpInstallations.TryGetProcessPath(process.Id);
-                    if (path is not null && FileIdentity.SameFile(path, executable)) count++;
+                    if (path is null)
+                    {
+                        // 같은 세션의 살아 있는 동명 런처 경로를 읽지 못하면(예: 관리자 권한 창) 보수적으로 실행 중으로 본다.
+                        if (!process.HasExited) count++;
+                        continue;
+                    }
+                    if (FileIdentity.SameFile(path, executable)) count++;
                 }
-                catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
+                catch (InvalidOperationException) { }
+                catch (Win32Exception error) when (error.NativeErrorCode == errorAccessDenied)
+                {
+                    // 같은 세션의 관리자 권한 런처 창은 핸들 조회가 거부된다.
+                    count++;
+                }
+                catch (Win32Exception) { }
             }
         }
         return count;
@@ -553,8 +577,9 @@ public static class UpdateInstaller
         catch (Win32Exception) { return true; }
     }
 
-    private static void WaitForParent(int processId, long startTicks, TimeSpan timeout)
+    internal static void WaitForParent(int processId, long startTicks, TimeSpan timeout)
     {
+        const int errorInvalidParameter = 87;
         Process parent;
         try { parent = Process.GetProcessById(processId); }
         catch (ArgumentException) { return; }
@@ -563,13 +588,13 @@ public static class UpdateInstaller
             try
             {
                 if (parent.HasExited || parent.StartTime.ToUniversalTime().Ticks != startTicks) return;
+                if (!parent.WaitForExit((int)timeout.TotalMilliseconds))
+                {
+                    throw new TimeoutException("이전 런처가 종료되지 않아 업데이트하지 않았습니다.");
+                }
             }
-            catch (InvalidOperationException) when (parent.HasExited) { return; }
-
-            if (!parent.WaitForExit((int)timeout.TotalMilliseconds))
-            {
-                throw new TimeoutException("이전 런처가 종료되지 않아 업데이트하지 않았습니다.");
-            }
+            catch (InvalidOperationException) { return; }
+            catch (Win32Exception error) when (error.NativeErrorCode == errorInvalidParameter) { return; }
         }
     }
 
@@ -670,6 +695,18 @@ public static class UpdateInstaller
             RetryDownload(() => DownloadAttempt(uri, limit, destination, token), token));
     }
 
+    internal static Uri ResolveHttpsRedirect(Uri current, string? location)
+    {
+        if (string.IsNullOrWhiteSpace(location) || !Uri.TryCreate(current, location!.Trim(), out Uri? next))
+            throw new IOException("업데이트 서버의 리다이렉트 주소가 올바르지 않습니다.");
+        if (next.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException("업데이트 주소가 HTTPS가 아닌 곳으로 이동했습니다.");
+        return next;
+    }
+
+    private static bool IsRedirectStatus(HttpStatusCode status) =>
+        (int)status is 301 or 302 or 303 or 307 or 308;
+
     private static byte[] DownloadAttempt(Uri uri, long limit, Stream? destination, CancellationToken token)
     {
         if (destination is not null)
@@ -677,35 +714,48 @@ public static class UpdateInstaller
             destination.SetLength(0);
             destination.Position = 0;
         }
-#pragma warning disable SYSLIB0014 // .NET Framework 4.8 GUI와 같은 API를 쓴다.
-        var request = (HttpWebRequest)WebRequest.Create(uri);
-#pragma warning restore SYSLIB0014
-        request.UserAgent = UserAgent;
-        request.Timeout = (int)RequestTimeout.TotalMilliseconds;
-        request.ReadWriteTimeout = (int)RequestTimeout.TotalMilliseconds;
-        request.AllowAutoRedirect = true;
-        request.MaximumAutomaticRedirections = 5;
-        request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-        using CancellationTokenRegistration registration = token.Register(request.Abort);
-        using var response = (HttpWebResponse)request.GetResponse();
-        if (response.ResponseUri.Scheme != Uri.UriSchemeHttps)
-            throw new InvalidOperationException("업데이트 주소가 HTTPS가 아닌 곳으로 이동했습니다.");
-        using Stream body = response.GetResponseStream() ?? throw new IOException("응답 본문이 없습니다.");
-        using var memory = destination is null ? new MemoryStream() : null;
-        Stream sink = destination ?? memory!;
-        var buffer = new byte[81920];
-        long total = 0;
-        int read;
-        while ((read = ReadResponseChunk(body, buffer)) > 0)
+        const int maxRedirects = 5;
+        Uri current = uri;
+        for (int hop = 0; hop <= maxRedirects; hop++)
         {
             token.ThrowIfCancellationRequested();
-            total += read;
-            if (total > limit) throw new InvalidDataException("받은 데이터가 허용 크기를 넘었습니다.");
-            sink.Write(buffer, 0, read);
+#pragma warning disable SYSLIB0014 // .NET Framework 4.8 GUI와 같은 API를 쓴다.
+            var request = (HttpWebRequest)WebRequest.Create(current);
+#pragma warning restore SYSLIB0014
+            request.UserAgent = UserAgent;
+            request.Timeout = (int)RequestTimeout.TotalMilliseconds;
+            request.ReadWriteTimeout = (int)RequestTimeout.TotalMilliseconds;
+            // 매 홉마다 HTTPS를 강제해 중간 평문 HTTP 경유(https -> http -> https)를 차단한다.
+            request.AllowAutoRedirect = false;
+            request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            using CancellationTokenRegistration registration = token.Register(request.Abort);
+            using var response = (HttpWebResponse)request.GetResponse();
+            if (IsRedirectStatus(response.StatusCode))
+            {
+                if (hop == maxRedirects) throw new IOException("업데이트 주소 이동 횟수가 허용 범위를 넘었습니다.");
+                current = ResolveHttpsRedirect(current, response.Headers[HttpResponseHeader.Location]);
+                continue;
+            }
+            if (response.ResponseUri.Scheme != Uri.UriSchemeHttps)
+                throw new InvalidOperationException("업데이트 주소가 HTTPS가 아닌 곳으로 이동했습니다.");
+            using Stream body = response.GetResponseStream() ?? throw new IOException("응답 본문이 없습니다.");
+            using var memory = destination is null ? new MemoryStream() : null;
+            Stream sink = destination ?? memory!;
+            var buffer = new byte[81920];
+            long total = 0;
+            int read;
+            while ((read = ReadResponseChunk(body, buffer)) > 0)
+            {
+                token.ThrowIfCancellationRequested();
+                total += read;
+                if (total > limit) throw new InvalidDataException("받은 데이터가 허용 크기를 넘었습니다.");
+                sink.Write(buffer, 0, read);
+            }
+            token.ThrowIfCancellationRequested();
+            sink.Flush();
+            return memory?.ToArray() ?? [];
         }
-        token.ThrowIfCancellationRequested();
-        sink.Flush();
-        return memory?.ToArray() ?? [];
+        throw new IOException("업데이트 주소 이동 횟수가 허용 범위를 넘었습니다.");
     }
 
     private static int ReadResponseChunk(Stream body, byte[] buffer)

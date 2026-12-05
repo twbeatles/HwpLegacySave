@@ -443,6 +443,7 @@ private:
         if (hr != S_OK || !metadata)
         {
             Log("ModuleLoadFinished: Hwp.exe metadata unavailable, hr=0x%08lX.", (ULONG)hr);
+            ReportVerifyFailure();
             return false;
         }
 
@@ -470,6 +471,7 @@ private:
                     ? "ModuleLoadFinished: Hwp.exe target method not found (type or signature differs)."
                     : "ModuleLoadFinished: Hwp.exe target method is ambiguous (found in %d types).",
                 matches);
+            ReportVerifyFailure();
             return false;
         }
 
@@ -497,7 +499,16 @@ private:
             if (!verified) Log("ModuleLoadFinished: Hwp.exe MVID or target token is not in the verified list.");
         }
         if (verified) m_targetToken.store(method);
+        else ReportVerifyFailure();
         return verified;
+    }
+
+    void ReportVerifyFailure() const
+    {
+        if (m_expectedToken != mdTokenNil)
+        {
+            LogRejitState(m_expectedToken, "failed");
+        }
     }
 
     bool IsTarget(ModuleID moduleId, mdToken token) const

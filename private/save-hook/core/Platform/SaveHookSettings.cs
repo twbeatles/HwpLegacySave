@@ -244,8 +244,13 @@ public static class SaveHookSettings
                     else File.Move(temporaryFile, path);
                     break;
                 }
-                catch (IOException error) when (attempt < 4 && ((error.HResult & 0xffff) is 2 or 32 or 80 or 183))
+                catch (IOException error) when (attempt < 4 && IsTransientReplaceError(error))
                 {
+                    System.Threading.Thread.Sleep(40 * (attempt + 1));
+                }
+                catch (UnauthorizedAccessException) when (attempt < 4 && !IsReadOnlyFile(path))
+                {
+                    // Windows ReplaceFileW는 백신·동시 읽기/교체와 겹칠 때 일시적으로 ERROR_ACCESS_DENIED를 던질 수 있다.
                     System.Threading.Thread.Sleep(40 * (attempt + 1));
                 }
             }
@@ -257,5 +262,14 @@ public static class SaveHookSettings
                 try { File.Delete(temporaryFile); } catch { /* best effort */ }
             }
         }
+    }
+
+    internal static bool IsTransientReplaceError(IOException error) =>
+        (error.HResult & 0xffff) is 2 or 32 or 80 or 183 or 1175 or 1176 or 1177;
+
+    private static bool IsReadOnlyFile(string path)
+    {
+        try { return File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { return false; }
     }
 }

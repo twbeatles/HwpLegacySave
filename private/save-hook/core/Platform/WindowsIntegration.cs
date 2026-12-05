@@ -256,17 +256,17 @@ public static class WindowsIntegration
 
     internal static bool IsHangulCommand(string? command)
     {
-        string? executable = CommandExecutable(command);
-        return executable is not null &&
-               string.Equals(Path.GetFileName(executable), HangulExecutableName, StringComparison.OrdinalIgnoreCase);
+        string? fileName = TryGetFileName(CommandExecutable(command));
+        return fileName is not null &&
+               string.Equals(fileName, HangulExecutableName, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>위치와 관계없이 이 런처의 투명 실행 명령인지.</summary>
     internal static bool IsWrapperCommand(string command)
     {
-        string? executable = CommandExecutable(command);
-        return executable is not null &&
-               string.Equals(Path.GetFileName(executable), LauncherExecutableName, StringComparison.OrdinalIgnoreCase) &&
+        string? fileName = TryGetFileName(CommandExecutable(command));
+        return fileName is not null &&
+               string.Equals(fileName, LauncherExecutableName, StringComparison.OrdinalIgnoreCase) &&
                command.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)
                    .Any(token => string.Equals(token, WrapperFlag, StringComparison.OrdinalIgnoreCase));
     }
@@ -280,10 +280,22 @@ public static class WindowsIntegration
             int closing = trimmed.IndexOf('"', 1);
             return closing > 1 ? trimmed.Substring(1, closing - 1) : null;
         }
-        int exe = trimmed.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
-        if (exe > 0) return trimmed.Substring(0, exe + 4);
-        int space = trimmed.IndexOf(' ');
-        return space > 0 ? trimmed.Substring(0, space) : trimmed;
+        // 따옴표로 시작하지 않는 명령에서 뒤 인자의 따옴표+".exe"를 잘못 포함하지 않도록 첫 따옴표 이전만 검사한다.
+        int quote = trimmed.IndexOf('"');
+        string head = quote >= 0 ? trimmed.Substring(0, quote) : trimmed;
+        int exe = head.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+        if (exe > 0) return head.Substring(0, exe + 4);
+        int space = head.IndexOf(' ');
+        string token = space > 0 ? head.Substring(0, space) : head;
+        return string.IsNullOrWhiteSpace(token) ? null : token;
+    }
+
+    /// <summary>.NET Framework 4.8의 Path.GetFileName은 불법 경로 문자에 ArgumentException을 던지므로 안전하게 감싼다.</summary>
+    internal static string? TryGetFileName(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        try { return Path.GetFileName(path); }
+        catch (ArgumentException) { return null; }
     }
 
     /// <summary>시스템(HKLM)에 등록된 원래 열기 명령.</summary>
@@ -373,8 +385,7 @@ public static class WindowsIntegration
         (string progId, bool mapped) = ResolveHwpProgId();
         if (!mapped) return null;
         string? command = ReadUserKeyDefault($@"{DefaultClassesPrefix}\{progId}\shell\open\command") ?? ReadMachineCommand(progId);
-        string? executable = CommandExecutable(command);
-        return executable is null ? progId : Path.GetFileName(executable);
+        return TryGetFileName(CommandExecutable(command)) ?? progId;
     }
 
     /// <summary>사용자가 더블클릭 연동을 켠 적이 있는지(되돌리기 정보가 남아 있는지).</summary>
@@ -665,8 +676,10 @@ public static class WindowsIntegration
             .Any(token => string.Equals(token, WrapperFlag, StringComparison.OrdinalIgnoreCase));
         if (!hasOpenFlag) return IntegrationStatus.Disabled;
 
-        string expectedFileName = Path.GetFileName(expectedLauncherExePath);
-        if (!string.Equals(Path.GetFileName(exePart), expectedFileName, StringComparison.OrdinalIgnoreCase))
+        string? expectedFileName = TryGetFileName(expectedLauncherExePath);
+        string? actualFileName = TryGetFileName(exePart);
+        if (expectedFileName is null || actualFileName is null ||
+            !string.Equals(actualFileName, expectedFileName, StringComparison.OrdinalIgnoreCase))
         {
             return IntegrationStatus.Disabled;
         }

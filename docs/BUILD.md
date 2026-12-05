@@ -46,7 +46,7 @@ GUI의 업데이트 흐름은 다음과 같습니다.
 4. 설치 폴더의 `.hwpsavehook-update`에 백업과 복구 기록을 남긴 뒤 파일을 교체합니다. 설치 중 오류가 나면 작업 기록의 파일만 되돌립니다. 중단되면 이미 열린 런처에서도 한글을 시작하기 전에 복구를 안내합니다. 런처를 다시 실행하면 복구 도우미가 이전 설치 복구를 시도합니다. 한글이 실행 중이라 복구할 수 없으면 열려던 문서를 알려 주고, 한글을 닫은 뒤 [확인]으로 다시 시도할 수 있습니다. 복구가 끝나면 그 문서를 엽니다.
 5. 설치 경로별로 결과를 저장합니다. 커밋을 마친 뒤 백신 등이 작업 폴더를 잠시 잡아 정리가 막혀도 설치 성공으로 보고하고, 남은 작업 폴더는 다음 시작에서 정리합니다. 자동 복구가 실패하면 오류와 복구 작업 폴더 경로를 표시합니다. 파일을 바꾸기 전에 멈춘 실패(한글 실행 중, 검증 실패)는 설치가 그대로이므로 이전 런처를 다시 엽니다. 설치된 런처가 시작되지 않을 때는 복구 폴더의 `backup`을 보관하고 릴리스 ZIP에서 정상 런처를 복원합니다.
 
-`--smoke`는 WPF 창을 띄우지 않고 XAML 초기화, 스레드풀(MTA)에서 UI(STA) 스레드로의 `InstallationChoiceWindow` 마샬링, EXE·x86 프로파일러 PE 구조와 설정 파일 XML을 검사합니다. `Build-Local.ps1`은 실제 배포 x86 DLL을 로드하고 CLR 시작·ReJIT 콜백 인터페이스 생성 및 비대상 프로세스 활성화 취소(`CORPROF_E_PROFILER_CANCEL_ACTIVATION`)도 확인합니다. 실제 저장과 COM 변환은 한글 설치본에서 별도로 검증합니다. [Windows 파일 교체 API](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)
+`--smoke`는 WPF 창을 띄우지 않고 XAML 초기화, 스레드풀(MTA)에서 UI(STA) 스레드로의 `InstallationChoiceWindow` 마샬링, EXE·x86 프로파일러 PE 구조와 설정 파일 XML, 그리고 `.NET Framework 4.8` 런타임 전용 불변조건(비표준 레지스트리 명령 파싱·인자 인용·HTTPS 리다이렉트·실행 파일명 검증)을 검사합니다. `Build-Local.ps1`은 실제 배포 x86 DLL을 로드하고 CLR 시작·ReJIT 콜백 인터페이스 생성 및 비대상 프로세스 활성화 취소(`CORPROF_E_PROFILER_CANCEL_ACTIVATION`)도 확인합니다. 실제 저장과 COM 변환은 한글 설치본에서 별도로 검증합니다. [Windows 파일 교체 API](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)
 
 테스트용으로 `HWPSAVEHOOK_UPDATE_MANIFEST_URL` 환경변수에 다른 HTTPS 매니페스트 주소를 지정할 수 있습니다.
 
@@ -102,10 +102,12 @@ CLI의 `launch`도 GUI와 같은 실행 경계를 사용합니다. 같은 세션
 
 | 종료 코드 | 의미 |
 |---|---|
-| 0 | 계획 출력 또는 실행 성공(HWP 모드는 요청 접수 이상) |
-| 2 | 옵션 값 누락·공백, 잘못된 SHA-256·`--clr` 등 입력 오류 |
+| 0 | 계획 출력, 실행 성공(HWP 모드는 요청 접수 이상) 또는 내보내기·서명·검증 성공 |
+| 1 | `export-hwp` 실행·파일·COM 오류 |
+| 2 | 옵션 값 누락·공백, 잘못된 SHA-256·`--clr` 등 입력 오류(`update-*` 오류 포함) |
 | 3 | 읽을 수 있는 `Hwp.exe`를 찾지 못함(`hwp-not-found`) |
 | 5 | `inspection-failed`, `already-running`, `profiling-unconfirmed`, `process-exited`, `launch-failed` |
+| 130 | `export-hwp` 사용자 취소(Ctrl+C) |
 
 문법상 올바르지만 존재하지 않는 DLL 경로는 입력 오류가 아니라 계획의 `profiler-missing`으로 보고합니다. 체크아웃 경로에 공백이나 한글이 있어도 빌드할 수 있습니다.
 

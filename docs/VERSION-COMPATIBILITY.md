@@ -62,7 +62,7 @@
 
 ## HWPX 파일 내보내기
 
-런처에서 **[HWPX를 HWP로…]**를 눌러 이미 저장된 HWPX 문서를 새 HWP 파일로 내보낼 수 있습니다. Windows에 등록된 `HWPFrame.HwpObject`가 HWPX를 열고 HWP 바이너리를 반환해야 합니다. 한컴에 따르면 HWPX 필터는 2010 SE+부터 제공되며, 하위 호환성 개선은 2014 VP부터 반영됐습니다. 이 정보는 파일 필터에 관한 것이며 런처의 내보내기 실기 검증 범위는 2022 교육기관용입니다. [한컴 HWPX FAQ](https://www.hancom.com/support/faqCenter/faq/detail/2784) [한컴 오토메이션 개발 가이드](https://developer.hancom.com/hwpautomation)
+런처에서 **[HWPX를 HWP로…]**를 눌러 이미 저장된 HWPX 문서를 새 HWP 파일로 내보낼 수 있습니다. Windows에 등록된 `HWPFrame.HwpObject`가 HWPX를 열고 HWP 바이너리를 반환해야 합니다. 한컴에 따르면 HWPX 필터는 2010 SE+부터 제공되며, 하위 호환성 개선은 2014 VP부터 반영됐습니다. 이 정보는 파일 필터에 관한 것이며 런처의 내보내기 실기 검증 범위는 한글 2022 교육기관용과 한글 2024(`13.0.0.711`, `13.0.0.4288`)입니다. [한컴 HWPX FAQ](https://www.hancom.com/support/faqCenter/faq/detail/2784) [한컴 오토메이션 개발 가이드](https://developer.hancom.com/hwpautomation)
 
 내보내기는 한글을 모두 닫은 상태에서 시작합니다. 한글이 파일 접근 승인을 표시하면 해당 창에서 처리합니다. 여러 한글이 설치된 경우 Windows에 오토메이션으로 등록된 한글이 변환합니다. 런처는 오토메이션이 반환한 데이터에서 HWP 5 서명·버전과 `DocInfo`를 확인한 뒤 새 이름으로 저장합니다. 원본과 같은 이름의 기존 출력 파일은 각각 보존됩니다. [한컴 HWP 5 형식 명세](https://www.hancom.co.kr/support/downloadCenter/hwpOwpml)
 

@@ -506,6 +506,7 @@ public static class SaveHookLauncher
         Process[] instances = Process.GetProcessesByName("Hwp");
         try
         {
+            const int errorAccessDenied = 5;
             foreach (Process instance in instances)
             {
                 try
@@ -516,11 +517,18 @@ public static class SaveHookLauncher
                     if (!HangulProcesses.LooksLikeHangulInstance(instance)) continue;
                     return true;
                 }
-                catch (InvalidOperationException) when (instance.HasExited) { }
-                catch (Win32Exception)
+                catch (InvalidOperationException)
+                {
+                    // 스냅샷 이후 종료된 프로세스는 건너뛴다.
+                }
+                catch (Win32Exception error) when (error.NativeErrorCode == errorAccessDenied)
                 {
                     // 같은 세션의 관리자 권한 Hwp.exe 등 핸들 조회가 거부되면 실행 중으로 간주한다.
                     return true;
+                }
+                catch (Win32Exception)
+                {
+                    // ERROR_INVALID_PARAMETER(87) 등 프로세스 종료 경합 오류는 건너뛴다.
                 }
             }
             return false;

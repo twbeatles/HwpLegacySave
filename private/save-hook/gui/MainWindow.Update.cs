@@ -95,16 +95,12 @@ public partial class MainWindow
         {
             string launcher = WindowsIntegration.GetCurrentLauncherExecutablePath();
             string installDir = Path.GetDirectoryName(launcher)!;
-            if (!UpdateInstaller.CanWrite(installDir))
+            UpdatePreflightResult preflight = LauncherWindowController.ValidateUpdatePreflight(
+                launcher, UpdateInstaller.CanWrite, UpdateInstaller.CountOtherLauncherProcesses);
+            if (preflight.Outcome != UpdatePreflightOutcome.Ready)
             {
-                ActivityStatus.Text = "설치 폴더에 쓸 수 없어 자동 업데이트를 할 수 없습니다. 릴리스 페이지에서 새 ZIP을 받아 직접 교체하세요.";
-                OpenUrl(UpdateInstaller.ReleasesUrl);
-                return;
-            }
-            if (UpdateInstaller.CountOtherLauncherProcesses(launcher) > 0)
-            {
-                // 실행 중인 다른 런처의 EXE는 교체할 수 없어 다운로드 뒤 매번 롤백된다.
-                ActivityStatus.Text = "같은 위치에서 실행 중인 다른 런처 창(또는 문서 열기 확인 창)이 있습니다. 모두 닫은 뒤 다시 설치하세요.";
+                ActivityStatus.Text = preflight.Message ?? "자동 업데이트를 진행할 수 없습니다.";
+                if (preflight.OpenReleasesPage) OpenUrl(UpdateInstaller.ReleasesUrl);
                 return;
             }
 
@@ -156,7 +152,7 @@ public partial class MainWindow
                     repaired = WindowsIntegration.RepairFileAssociation(launcherExe);
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
-                                              or SecurityException or InvalidOperationException) { }
+                                              or SecurityException or InvalidOperationException or ArgumentException) { }
                 if (_shutdown.IsCancellationRequested) return;
                 Dispatcher.BeginInvoke(new Action(() => RefreshIntegrationControls(launcherExe, repaired)));
             });
@@ -253,7 +249,7 @@ public partial class MainWindow
                         : "한글 문서 더블클릭 연동을 해제했습니다.";
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
-                                              or SecurityException or InvalidOperationException)
+                                              or SecurityException or InvalidOperationException or ArgumentException)
                 {
                     ActivityStatus.Text = $"한글 문서 연결을 변경하지 못했습니다. {error.Message}";
                 }

@@ -101,5 +101,8 @@ jobs:
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) { exit 0 }
           git commit -m "chore: publish update manifest for $env:GITHUB_REF_NAME [skip ci]"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to commit update manifest ($LASTEXITCODE)" }
           git pull --rebase origin main
+          if ($LASTEXITCODE -ne 0) { throw "Failed to rebase onto origin/main ($LASTEXITCODE)" }
           git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { throw "Failed to push update manifest to main ($LASTEXITCODE)" }

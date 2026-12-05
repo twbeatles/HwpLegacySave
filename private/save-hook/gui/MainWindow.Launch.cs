@@ -132,29 +132,25 @@ public partial class MainWindow
                 bool expectedMode = _useHook;
                 bool expectedCompatible = _allowCompatible;
                 bool wasManual = _isManualPath;
-                var (plan, changedPath, selectionChanged, needsReview) = await HwpInstallations.InspectWithTimeoutAsync(token =>
-                {
-                    bool savedMode = SaveHookSettings.ReadHookEnabled();
-                    bool savedCompatible = SaveHookSettings.ReadCompatibleEnabled();
-                    string? savedPath = SaveHookSettings.ReadSelectedPathRaw();
-                    if ((savedPath is null && wasManual) ||
-                        (savedPath is not null && !FileIdentity.SameFile(savedPath, selected.HwpPath)))
-                        return ((LaunchPlan?)null, savedPath, true, false);
-                    if (savedMode != expectedMode || savedCompatible != expectedCompatible)
-                        return ((LaunchPlan?)null, (string?)null, false, true);
-                    string? path = HwpInstallations.FindPreferred(selected.HwpPath, token);
-                    if (path is null) throw new InvalidOperationException("선택한 한글 실행 파일을 찾을 수 없습니다.");
-                    var (currentPlan, modeChanged) = SaveHookLauncher.RecheckLaunchPlan(
-                        selected, savedMode, forceNormal => CreatePlan(path, forceNormal));
-                    return ((LaunchPlan?)currentPlan, (string?)null, false, modeChanged);
-                });
-                if (selectionChanged)
+                LaunchPrecheckResult precheck = await HwpInstallations.InspectWithTimeoutAsync(token =>
+                    LauncherWindowController.EvaluateLaunchPrecheck(
+                        displayedPlan: selected,
+                        expectedMode: expectedMode,
+                        expectedCompatible: expectedCompatible,
+                        wasManual: wasManual,
+                        savedMode: SaveHookSettings.ReadHookEnabled(),
+                        savedCompatible: SaveHookSettings.ReadCompatibleEnabled(),
+                        savedPath: SaveHookSettings.ReadSelectedPathRaw(),
+                        sameFile: FileIdentity.SameFile,
+                        resolvePath: () => HwpInstallations.FindPreferred(selected.HwpPath, token),
+                        createPlan: CreatePlan));
+                if (precheck.Outcome == LaunchPrecheckOutcome.PathChanged)
                 {
                     ShowPlan(null, manual: false);
-                    HwpPath.Text = changedPath ?? "";
+                    HwpPath.Text = precheck.ChangedPath ?? "";
                     throw new InvalidOperationException("지정한 한글 경로가 바뀌었습니다. [다시 찾기]를 누른 뒤 다시 시도하세요.");
                 }
-                if (plan is null)
+                if (precheck.Outcome == LaunchPrecheckOutcome.ModeChanged)
                 {
                     bool compatibleChanged = RefreshMode();
                     if (compatibleChanged)
@@ -164,7 +160,8 @@ public partial class MainWindow
                     }
                     throw new InvalidOperationException("HWP 저장 모드 설정이 바뀌었습니다. 스위치를 확인한 뒤 다시 시도하세요.");
                 }
-                if (needsReview)
+                LaunchPlan plan = precheck.Plan!;
+                if (precheck.Outcome == LaunchPrecheckOutcome.NeedsReview)
                 {
                     ShowPlan(plan, wasManual);
                     ActivityStatus.Text = "한글의 적용 가능 상태가 바뀌었습니다. 실행 모드를 확인한 뒤 다시 누르세요.";
@@ -200,7 +197,7 @@ public partial class MainWindow
                     RejitStatus status = await RejitLog.WaitAsync(process, log, waitForCompilation: false,
                         timeout: TimeSpan.FromSeconds(6), cancellationToken: observation.Token, targetToken: plan.TargetToken);
                     ShowRejitStatus(status, log);
-                    continueObserving = status is RejitStatus.RequestAccepted or RejitStatus.NotObserved;
+                    continueObserving = LauncherWindowController.ShouldContinueObserving(status);
                     if (continueObserving) _ = ObserveCompilation(process, log, observation, plan.TargetToken);
                 }
                 catch (OperationCanceledException) when (observation.IsCancellationRequested) { }
@@ -249,13 +246,6 @@ public partial class MainWindow
         {
             _logPath = File.Exists(log) ? log : null;
             LogButton.Visibility = _logPath is null ? Visibility.Collapsed : Visibility.Visible;
-            SetProfilingStatus(status switch
-            {
-                RejitStatus.RequestAccepted => "HWP 저장 요청이 접수됐습니다. 첫 저장에서 적용 결과를 확인합니다.",
-                RejitStatus.Applied => "이 한글 프로세스에 HWP 저장 모드가 적용됐습니다.",
-                RejitStatus.Failed => "HWP 저장 모드 적용에 실패했습니다. 실행 로그와 실제 저장 형식을 확인하세요.",
-                RejitStatus.ProcessExited => "시작한 한글이 HWP 저장 모드 적용 확인 전에 종료됐습니다.",
-                _ => "HWP 저장 모드가 아직 확인되지 않았습니다. 한글의 저장 형식을 확인해 주세요."
-            });
+            SetProfilingStatus(LauncherWindowController.FormatRejitStatus(status));
         }
 }

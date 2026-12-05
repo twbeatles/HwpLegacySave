@@ -165,6 +165,10 @@ public static class SavedFileInspector
             }
             return Unknown("HWPX 문서가 아닙니다(핵심 항목 없음).");
         }
+        catch (IOException error) when ((error.HResult & 0xffff) == 32)
+        {
+            return Unknown("문서가 열려 있습니다. 한글에서 문서를 닫은 뒤 형식을 다시 확인하세요.");
+        }
         catch (InvalidDataException)
         {
             return Unknown("ZIP 형식이 아니거나 손상됐습니다.");

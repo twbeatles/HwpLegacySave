@@ -213,7 +213,7 @@ public static class TransparentRunner
             WindowsIntegration.RepairFileAssociation(WindowsIntegration.GetCurrentLauncherExecutablePath());
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
-                                      or System.Security.SecurityException or InvalidOperationException)
+                                      or System.Security.SecurityException or InvalidOperationException or ArgumentException)
         {
             // 연결 복구는 부가 기능이다. 실패해도 문서는 연다.
         }

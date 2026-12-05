@@ -49,6 +49,7 @@ public partial class App : Application
                     _ = new InstallationChoiceWindow(["Hwp 2022", "Hwp 2024"]);
                     return true;
                 }));
+                VerifyNetFrameworkRuntimeInvariants();
                 Shutdown(0);
             }
             catch (Exception)
@@ -96,6 +97,51 @@ public partial class App : Application
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         int exitCode = await RunTransparentAsync(forwardedArgs);
         Shutdown(exitCode);
+    }
+
+    // .NET Framework 4.8 전용 동작(Path.GetFileName 불법 문자 예외, #if NETFRAMEWORK 인자 인용 등)을
+    // 배포 EXE의 --smoke 경로에서 직접 검증해 .NET 10 단위 테스트와의 런타임 격차를 막는다.
+    private static void VerifyNetFrameworkRuntimeInvariants()
+    {
+        foreach (string malformed in new[]
+        {
+            "cmd /c \"C:\\Program Files\\App\\viewer.exe\" \"%1\"",
+            "foo|bar.exe \"%1\"",
+            "app<1>.exe --open \"%1\"",
+        })
+        {
+            if (WindowsIntegration.IsHangulCommand(malformed) ||
+                WindowsIntegration.IsWrapperCommand(malformed) ||
+                WindowsIntegration.ClassifyWrapperCommand(malformed, @"C:\Tools\HwpSaveHook.exe") != IntegrationStatus.Disabled)
+            {
+                throw new InvalidOperationException($"Unexpected command classification in net48 smoke check: {malformed}");
+            }
+        }
+
+        if (!UpdateInstaller.IsExpectedLauncherExecutable(@"C:\Tools\hwpsavehook.exe") ||
+            UpdateInstaller.IsExpectedLauncherExecutable(@"C:\Tools\HwpSaveHook (1).exe"))
+        {
+            throw new InvalidOperationException("Unexpected launcher executable validation in net48 smoke check.");
+        }
+
+        Uri httpsBase = new("https://github.com/twbeatles/HwpLegacySave/releases/latest");
+        if (UpdateInstaller.ResolveHttpsRedirect(httpsBase, "https://objects.githubusercontent.com/pkg.zip").Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException("HTTPS redirect resolution failed.");
+        bool blockedHttp = false;
+        try { _ = UpdateInstaller.ResolveHttpsRedirect(httpsBase, "http://example.com/pkg.zip"); }
+        catch (InvalidOperationException) { blockedHttp = true; }
+        if (!blockedHttp) throw new InvalidOperationException("HTTP downgrade redirect was not blocked.");
+
+        var dummyPlan = new LaunchPlan(
+            @"C:\HNC\Hwp.exe", false, "forced-no-hook", null, SaveHookLauncher.ProfilerClsid,
+            null, SaveHookLauncher.DefaultExpectedSha256, new Dictionary<string, string>(StringComparer.Ordinal));
+        ProcessStartInfo start = SaveHookLauncher.CreateStartInfo(
+            dummyPlan, applyProfiler: false, [@"C:\My Docs\공백 문서.hwp", @"C:\Dir With Trailing\"], profilerLog: null);
+        if (!start.Arguments.Contains("\"C:\\My Docs\\공백 문서.hwp\"") ||
+            !start.Arguments.Contains("\"C:\\Dir With Trailing\\\\\""))
+        {
+            throw new InvalidOperationException($"Unexpected net48 argument quoting: {start.Arguments}");
+        }
     }
 
     /// <summary>임시 폴더에 복사된 헬퍼로 실행될 때 설치 폴더를 교체한다.</summary>
