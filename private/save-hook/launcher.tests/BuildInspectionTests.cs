@@ -63,7 +63,7 @@ internal static class BuildInspectionTests
             // 실제 한글 2022가 설치된 PC에서는 실기 빌드로 카탈로그 값을 교차 확인한다.
             string installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
                 "HNC", "Office 2022", "HOffice120", "Bin", "Hwp.exe");
-            KnownHwpBuild verified = HwpBuildCatalog.Verified[0];
+            KnownHwpBuild verified = HwpBuildCatalog.Verified.Single(build => build.FileVersion == "12.0.0.4645");
             if (File.Exists(installed) && string.Equals(SaveHookLauncher.TryHashFile(installed), verified.Sha256, StringComparison.OrdinalIgnoreCase))
             {
                 HwpBuildInfo real = HwpBuildInspector.Inspect(installed);
@@ -163,7 +163,8 @@ internal static class BuildInspectionTests
             }
 
             // 실설치본: 한글 2024 초기 배포본(13.0.0.711)은 기관용 강제 변환 코드가 없다.
-            const string hwp2024 = @"C:\Program Files (x86)\HNC\Office 2024\HOffice130\Bin\Hwp.exe";
+            string hwp2024 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                "HNC", "Office 2024", "HOffice130", "Bin", "Hwp.exe");
             if (File.Exists(hwp2024) && HwpBuildInspector.TryGetFileVersion(hwp2024) == "13.0.0.711")
             {
                 HwpBuildInfo build2024 = HwpBuildInspector.Inspect(hwp2024);
@@ -191,11 +192,15 @@ internal static class BuildInspectionTests
                 h.Check("inspect: installed Hangul 2024 13.0.0.4288 finds the target on HwpEditorFrame",
                     real4288.TargetType == "Hwp.HwpEditorFrame" && real4288.HasCompatibleTarget &&
                     real4288.Mvid == catalog4288.Mvid && real4288.TargetToken == catalog4288.TargetToken);
+                h.Check("inspect: installed Hangul 2024 13.0.0.4288 target body matches the IL fingerprint",
+                    real4288.TargetSemanticsMatch && real4288.TargetCalls.Contains("GetUniqueHwpxPath"));
                 LaunchPlan plan4288 = SaveHookLauncher.CreatePlan(hwp2024, Environment.ProcessPath!, SaveHookLauncher.ProfilerClsid,
                     ClrKind.NetFramework, SaveHookLauncher.DefaultExpectedSha256);
                 h.Check("plan: installed Hangul 2024 13.0.0.4288 hooks in verified mode without opt-in",
                     plan4288.Hooked && plan4288.Reason == "build-hash-match" && plan4288.TargetMode == TargetMode.Verified &&
-                    plan4288.ProfilerEnvironment[SaveHookLauncher.TargetTokenVariable] == "0x0600008D");
+                    plan4288.TargetToken == real4288.TargetToken &&
+                    plan4288.ProfilerEnvironment[SaveHookLauncher.TargetModeVariable] == "verified" &&
+                    plan4288.ProfilerEnvironment[SaveHookLauncher.TargetTokenVariable] == $"0x{catalog4288.TargetToken:X8}");
             }
             else
             {
