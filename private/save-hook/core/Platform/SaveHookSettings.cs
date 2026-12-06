@@ -31,7 +31,7 @@ public static class SaveHookSettings
             {
                 "on" => true,
                 "off" => false,
-                _ => throw new InvalidDataException("HWP 저장 모드 설정이 올바르지 않습니다. 런처에서 스위치를 다시 설정하세요.")
+                _ => throw new InvalidDataException("HWP 저장 고정 설정 파일이 올바르지 않습니다. 런처에서 스위치를 다시 켜거나 꺼 주세요.")
             };
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
@@ -40,7 +40,7 @@ public static class SaveHookSettings
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
         {
-            throw new IOException("HWP 저장 모드 설정을 읽지 못했습니다. 잠시 후 다시 시도하거나 런처에서 스위치를 다시 설정하세요.", error);
+            throw new IOException("HWP 저장 고정 설정을 읽지 못했습니다. 잠시 후 다시 시도하거나 런처에서 스위치를 다시 켜거나 꺼 주세요.", error);
         }
     }
 

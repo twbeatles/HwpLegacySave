@@ -160,7 +160,7 @@ public partial class MainWindow
 
         private void RefreshIntegrationControls(string launcherExe, bool repaired)
         {
-            if (repaired && !_busy) ActivityStatus.Text = "풀려 있던 한글 문서 더블클릭 연동을 다시 연결했습니다.";
+            if (repaired && !_busy) ActivityStatus.Text = "한컴 업데이트 등으로 풀려 있던 문서 더블클릭 연동을 다시 연결했습니다.";
 
             _shortcutState = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetDesktopShortcutPath(), launcherExe);
             _assocState = WindowsIntegration.GetFileAssociationStatus(launcherExe);
@@ -172,12 +172,7 @@ public partial class MainWindow
                 IntegrationStatus.PointsElsewhere => "다시 만들기",
                 _ => "만들기"
             };
-            ShortcutStatus.Text = _shortcutState switch
-            {
-                IntegrationStatus.Enabled => $"바탕화면에 '{WindowsIntegration.DefaultShortcutName}' 바로가기가 있습니다.",
-                IntegrationStatus.PointsElsewhere => "다른 위치의 런처를 가리키고 있습니다. 다시 만들기로 갱신하세요.",
-                _ => "바탕화면에 한글(HWP 저장) 실행 바로가기를 만듭니다."
-            };
+            ShortcutStatus.Text = LauncherWindowController.DescribeShortcut(_shortcutState, WindowsIntegration.DefaultShortcutName);
 
             _isUpdatingUi = true;
             try
@@ -190,15 +185,8 @@ public partial class MainWindow
                 _isUpdatingUi = false;
             }
 
-            AssocStatus.Text = _assocState switch
-            {
-                IntegrationStatus.Enabled => "탐색기에서 한글 문서(.hwp·.hwpx 등)를 열 때 자동으로 HWP 저장 모드로 실행됩니다.",
-                IntegrationStatus.PointsElsewhere => "다른 위치의 런처와 연결되어 있습니다. ON으로 바꾸면 현재 위치로 갱신됩니다.",
-                IntegrationStatus.OtherDefaultApp =>
-                    $"지금 .hwp 기본 앱이 한글이 아닌 '{WindowsIntegration.DescribeDefaultHwpApp() ?? "다른 앱"}'입니다. " +
-                    "Windows 설정 > 앱 > 기본 앱에서 .hwp를 한글로 지정해야 더블클릭에 적용됩니다.",
-                _ => "탐색기에서 한글 문서(.hwp·.hwpx 등)를 더블클릭할 때 자동으로 적용합니다."
-            };
+            AssocStatus.Text = LauncherWindowController.DescribeAssociation(_assocState, optedIn, _useHook,
+                _assocState == IntegrationStatus.OtherDefaultApp ? WindowsIntegration.DescribeDefaultHwpApp() : null);
         }
 
         private void Shortcut_Click(object sender, RoutedEventArgs e)
@@ -212,17 +200,18 @@ public partial class MainWindow
                 if (_shortcutState == IntegrationStatus.Enabled)
                 {
                     WindowsIntegration.RemoveShortcut(shortcutPath);
-                    ActivityStatus.Text = "바탕화면 바로가기를 삭제했습니다.";
+                    ActivityStatus.Text = "바탕화면 아이콘을 삭제했습니다.";
                 }
                 else
                 {
                     WindowsIntegration.CreateShortcut(shortcutPath, launcherExe, _plan?.HwpPath);
-                    ActivityStatus.Text = $"바탕화면에 '{WindowsIntegration.DefaultShortcutName}' 바로가기를 만들었습니다.";
+                    ActivityStatus.Text = $"바탕화면에 '{Path.GetFileNameWithoutExtension(WindowsIntegration.DefaultShortcutName)}' 아이콘을 만들었습니다. " +
+                        (_useHook ? "누르면 HWP 저장 고정이 적용된 한글이 열립니다." : "지금은 HWP 저장 고정이 꺼져 있어 기본 동작대로 열립니다.");
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or System.Runtime.InteropServices.COMException)
             {
-                ActivityStatus.Text = $"바탕화면 바로가기를 처리하지 못했습니다. {error.Message}";
+                ActivityStatus.Text = $"바탕화면 아이콘을 처리하지 못했습니다. {error.Message}";
             }
 
             RefreshIntegrationStatus();
@@ -236,7 +225,7 @@ public partial class MainWindow
 
             await RunOperation(async () =>
             {
-                ActivityStatus.Text = "한글 문서 연결을 변경하는 중입니다.";
+                ActivityStatus.Text = "한글 문서 더블클릭 연동을 바꾸는 중입니다.";
                 try
                 {
                     await Task.Run(() =>
@@ -245,13 +234,15 @@ public partial class MainWindow
                         else WindowsIntegration.DisableFileAssociation();
                     });
                     ActivityStatus.Text = enable
-                        ? "한글 문서 더블클릭 연동을 켰습니다."
-                        : "한글 문서 더블클릭 연동을 해제했습니다.";
+                        ? (_useHook
+                            ? "이제 탐색기에서 한글 문서를 더블클릭해도 HWP 저장 고정이 적용됩니다."
+                            : "더블클릭 연동을 켰습니다. 'HWP 저장 고정'이 꺼져 있어 지금은 기본 동작대로 열립니다.")
+                        : "더블클릭 연동을 껐습니다. 한글 문서는 원래 한글 설정대로 열립니다.";
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
                                               or SecurityException or InvalidOperationException or ArgumentException)
                 {
-                    ActivityStatus.Text = $"한글 문서 연결을 변경하지 못했습니다. {error.Message}";
+                    ActivityStatus.Text = $"더블클릭 연동을 바꾸지 못했습니다. {error.Message}";
                 }
                 RefreshIntegrationStatus();
             });

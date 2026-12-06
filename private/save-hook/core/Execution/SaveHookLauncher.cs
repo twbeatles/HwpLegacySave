@@ -326,20 +326,20 @@ public static class SaveHookLauncher
         string label = plan.BuildLabel ?? "알 수 없는 한글 빌드";
         return plan.Reason switch
         {
-            "build-hash-match" => $"{label} · 검증된 빌드 · HWP 저장 사용 가능",
-            "explicit-hash-match" => $"{label} · 직접 지정한 해시와 일치 · HWP 저장 사용 가능(개발자 확인)",
+            "build-hash-match" => $"{label} · 검증된 빌드 · HWP 저장 고정 가능",
+            "explicit-hash-match" => $"{label} · 직접 지정한 해시와 일치 · HWP 저장 고정 가능(개발자 확인)",
             "expected-hash-mismatch" => "지정한 해시와 다른 한글 실행 파일입니다. --expected-sha256 값을 확인하세요.",
-            "compatible-signature" => $"{label} · 검증되지 않은 빌드(실험) · 저장 형식 변환 코드 구조 일치",
-            "compatible-needs-opt-in" => $"{label} · 검증되지 않은 빌드입니다. 구조가 같아 아래 '검증되지 않은 한글 버전에도 시도'를 켜면 적용할 수 있습니다.",
-            "native-build-unsupported" => $"{label} · 이 버전의 Hwp.exe는 .NET 기반이 아니어서 이 방식으로 바꿀 수 없습니다. OFF로 일반 실행하세요.",
-            "unsupported-architecture" => $"{label} · 64비트 빌드라서 32비트(x86) 프로파일러로 바꿀 수 없습니다. OFF로 일반 실행하세요.",
-            NoForcedHwpxReason => $"{label} · 이 빌드에는 기관용 HWPX 강제 저장 코드가 없어 런처 없이 일반 모드로 엽니다. 저장 형식은 한글의 [도구] → [환경 설정] → [파일]에서 고른 대로 저장됩니다.",
-            "target-not-found" => $"{label} · 저장 형식 변환 코드를 찾지 못해 지원하지 않습니다. OFF로 일반 실행하세요.",
-            "target-semantics-differ" => $"{label} · 저장 형식 변환 코드의 동작이 검증 빌드와 달라 적용하지 않습니다. OFF로 일반 실행하세요.",
-            "profiler-missing" => "프로파일러 DLL이 없습니다. OFF로 바꾸면 일반 실행할 수 있습니다.",
-            "build-hash-mismatch" => "다른 한글 빌드입니다. OFF로 바꾸면 일반 실행할 수 있습니다.",
+            "compatible-signature" => $"{label} · 검증 목록에 없는 빌드 · 같은 방식이 통하는 구조라 실험적으로 HWP 저장 고정을 적용합니다.",
+            "compatible-needs-opt-in" => $"{label} · 검증 목록에 없는 빌드입니다. 같은 방식이 통하는 구조라 [고급 설정]의 '검증되지 않은 한글 버전에도 시도'를 켜면 적용할 수 있습니다.",
+            "native-build-unsupported" => $"{label} · .NET 기반이 아닌 Hwp.exe라 이 한글에는 HWP 저장 고정을 적용할 수 없습니다.",
+            "unsupported-architecture" => $"{label} · 64비트 한글이라 HWP 저장 고정을 적용할 수 없습니다(32비트 한글만 지원).",
+            NoForcedHwpxReason => $"{label} · 이 빌드는 HWPX로 강제 저장하지 않아 고정이 필요 없습니다. 한글의 [도구] → [환경 설정] → [파일]에서 고른 형식대로 저장됩니다.",
+            "target-not-found" => $"{label} · 저장 형식을 바꾸는 코드를 찾지 못해 이 한글에는 HWP 저장 고정을 적용할 수 없습니다.",
+            "target-semantics-differ" => $"{label} · 저장 형식을 바꾸는 코드의 동작이 검증된 빌드와 달라 HWP 저장 고정을 적용하지 않습니다.",
+            "profiler-missing" => "런처 구성 파일(profiler 폴더의 DLL)이 없어 HWP 저장 고정을 적용할 수 없습니다. 런처 ZIP을 다시 풀어 주세요.",
+            "build-hash-mismatch" => "검증된 빌드와 다른 한글이라 HWP 저장 고정을 적용할 수 없습니다.",
             "hwp-unreadable" => "한글 실행 파일을 읽을 수 없습니다.",
-            "forced-no-hook" => $"{label} · 일반 실행",
+            "forced-no-hook" => $"{label} · HWP 저장 고정 꺼짐",
             _ => label,
         };
     }
@@ -400,7 +400,7 @@ public static class SaveHookLauncher
         {
             if (hangulStarting)
                 throw new HangulStartingException("한글이 시작되는 중입니다. 잠시 후 다시 시도하세요.");
-            throw new HangulAlreadyRunningException("한글의 HWP 저장 모드 상태가 바뀌었습니다. 파일을 다시 열어 현재 상태를 확인해 주세요.");
+            throw new HangulAlreadyRunningException("실행 중인 한글의 HWP 저장 고정 상태가 바뀌었습니다. 문서를 다시 열어 주세요.");
         }
     }
 

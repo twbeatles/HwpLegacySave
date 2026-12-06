@@ -241,16 +241,17 @@ public partial class App : Application
             InvokeOnUi(() =>
                 // 예: 한컴 자동 업데이트로 Hwp.exe 빌드가 바뀐 경우. 조용히 일반 모드로 열면 HWPX로 저장된다.
                 MessageBox.Show(
-                    "HWP 저장 모드를 적용할 수 없어 한글을 일반 모드로 엽니다.\n" +
-                    "이 상태로 저장하면 HWPX(.hwpx)로 바뀔 수 있습니다.\n\n" +
+                    "선택한 한글에는 HWP 저장 고정을 적용할 수 없습니다.\n" +
+                    "그대로 열어 저장하면 HWPX(.hwpx)로 바뀔 수 있습니다.\n\n" +
                     $"사유: {detail}\n\n" +
-                    "일반 모드로 열까요? 한글 HWP 저장 런처(HwpSaveHook.exe)를 열면 자세한 상태를 볼 수 있습니다.",
+                    "고정 없이 열까요? 자세한 상태는 한글 HWP 저장 런처(HwpSaveHook.exe)에서 볼 수 있습니다.",
                     Title, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK);
 
         public bool ConfirmUnverifiedRunning(string reason) =>
             InvokeOnUi(() =>
                 MessageBox.Show(
-                    $"{reason}\n그 한글 창에서 문서를 저장하면 HWPX(.hwpx)로 바뀔 수 있습니다. 그래도 문서를 열까요?",
+                    $"{reason}\n이 문서는 그 한글 창에서 열리므로 저장하면 HWPX(.hwpx)로 바뀔 수 있습니다.\n" +
+                    "안전하게 쓰려면 [아니요]를 누르고 한글을 모두 닫은 뒤 문서를 다시 여세요.\n\n그래도 지금 열까요?",
                     Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes);
     }
 

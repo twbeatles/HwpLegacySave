@@ -79,6 +79,7 @@ await UpdateManifestTests.RunAsync(h);
 await UpdateTransactionTests.RunAsync(h);
 await RegressionTests.RunAsync(h);
 await AuditHardeningTests.RunAsync(h);
+await UxFlowTests.RunAsync(h);
 
 Console.WriteLine();
 Console.WriteLine($"{h.Total - h.Failures}/{h.Total} passed, {h.Failures} failed, {h.Skipped} skipped.");

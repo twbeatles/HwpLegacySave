@@ -152,7 +152,7 @@ public static class TransparentRunner
                         if (!IsForwarded(status, final, approvedUnverifiedState))
                         {
                             return new TransparentResult(5, Title,
-                                "열린 한글에 HWP 저장 모드를 적용했는지 확인할 수 없습니다. 저장한 파일의 확장자와 형식을 확인해 주세요.");
+                                "열린 한글에 HWP 저장 고정이 적용됐는지 확인하지 못했습니다. 저장한 뒤 런처의 [저장 파일 형식 확인]으로 형식을 확인해 주세요.");
                         }
                         ops.DeleteRejitLog(log);
                     }
@@ -189,8 +189,8 @@ public static class TransparentRunner
 
     /// <summary>확인 대화상자에 쓰는 사유 문장.</summary>
     public static string UnverifiedReason(RunningHangulState running) => running == RunningHangulState.SomeUnhooked
-        ? "이미 실행 중인 한글에 HWP 저장 모드를 적용하지 못했습니다."
-        : "이미 실행 중인 한글에 HWP 저장 모드가 적용됐는지 확인할 수 없습니다.";
+        ? "이미 실행 중인 한글 창은 HWP 저장 고정 없이 열려 있어 적용하지 못했습니다."
+        : "이미 실행 중인 한글 창에 HWP 저장 고정이 적용됐는지 확인할 수 없습니다.";
 
     /// <summary>종료된 실행이 기존 창으로 문서를 넘긴 경우(true)이면 경고 없이 성공한다.</summary>
     public static bool IsForwarded(RejitStatus status, RunningHangulState final,

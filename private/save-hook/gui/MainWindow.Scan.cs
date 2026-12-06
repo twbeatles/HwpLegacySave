@@ -94,7 +94,7 @@ public partial class MainWindow
                 var previous = InstallationChoices.ItemsSource as string[] ?? [];
                 ShowPaths(previous, plan.HwpPath);
                 ShowPlan(plan, manual: true);
-                ActivityStatus.Text = "이 경로를 저장했습니다. 바로가기와 문서 더블클릭에도 사용합니다.";
+                ActivityStatus.Text = "이 한글을 사용합니다. 바탕화면 아이콘과 문서 더블클릭에도 적용됩니다.";
             });
         }
 
@@ -155,12 +155,12 @@ public partial class MainWindow
                 if (needsChoice)
                 {
                     BuildStatus.Text = "한글이 여러 개 설치되어 있습니다. 목록에서 경로를 고른 뒤 [적용]을 누르거나 [자동 선택]을 누르세요.";
-                    ActivityStatus.Text = "선택한 경로는 바로가기와 문서 더블클릭에도 사용합니다.";
+                    ActivityStatus.Text = "고른 한글은 바탕화면 아이콘과 문서 더블클릭에도 사용합니다.";
                     return;
                 }
                 if (manual is null && automatic) SaveHookSettings.TryWriteDetectedPath(plan?.HwpPath);
                 ActivityStatus.Text = plan is null
-                    ? "한글 설치 폴더나 실행 파일을 직접 지정할 수 있습니다."
+                    ? "한글을 찾지 못했습니다. 설치 폴더나 Hwp.exe를 [파일 선택…]·[폴더 선택…]으로 지정하거나 경로를 붙여넣고 [적용]을 누르세요."
                     : DescribeRunningHangul(await Task.Run(HangulProcesses.GetState)) ?? "한글을 열 수 있습니다.";
             });
         }
@@ -189,7 +189,16 @@ public partial class MainWindow
             _plan = plan;
             _isManualPath = manual;
             HwpPath.Text = plan?.HwpPath ?? "";
-            string status = DescribeBuild(plan);
-            BuildStatus.Text = plan is null ? status : $"{(manual ? "직접 지정" : "자동 선택")} · {status}";
+            RefreshBuildStatus();
+            UpdateButtons();
+        }
+
+        /// <summary>경로 카드의 빌드 안내. 저장 고정 스위치에 따라 덧붙이는 행동 안내가 달라진다.</summary>
+        private void RefreshBuildStatus()
+        {
+            string status = DescribeBuild(_plan);
+            string? hint = LauncherWindowController.DescribeLaunchHint(_useHook, _plan);
+            BuildStatus.Text = _plan is null ? status
+                : $"{(_isManualPath ? "직접 지정" : "자동 선택")} · {status}{(hint is null ? "" : "\n" + hint)}";
         }
 }

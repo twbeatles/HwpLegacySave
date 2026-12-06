@@ -27,6 +27,13 @@ using HwpSaveHook.Launcher.Update;
 //   hwp-save-hook inspect [--hwp PATH]        새 빌드 지원에 필요한 해시·버전·MVID·대상 토큰 출력
 //   hwp-save-hook list                        PC의 한글 설치본 및 오토메이션 등록 목록 출력
 //   hwp-save-hook export-hwp INPUT OUTPUT     한글 오토메이션으로 HWPX 문서를 HWP로 내보내기
+//   hwp-save-hook status [--launcher EXE]     GUI와 같은 저장 고정·경로·바로가기·연동 상태(JSON)
+//   hwp-save-hook mode on|off                 GUI의 'HWP 저장 고정' 스위치
+//   hwp-save-hook compatible on|off           GUI 고급 설정의 실험 옵션
+//   hwp-save-hook verify FILE                 GUI의 [저장 파일 형식 확인] (0: HWP, 4: HWPX, 3: 판별 불가)
+//   hwp-save-hook shortcut create|remove      GUI의 바탕화면 아이콘 [만들기]/[삭제]
+//   hwp-save-hook associate on|off            GUI의 '한글 문서 더블클릭에도 적용' 스위치
+//   (설정 폴더는 HWPSAVEHOOK_SETTINGS_DIR로 바꿀 수 있다. 연동·바로가기는 --launcher로 HwpSaveHook.exe를 지정)
 //   hwp-save-hook update-keygen --private-key-out FILE   업데이트 서명 키 생성(공개키 출력)
 //   hwp-save-hook update-sign --version V --artifact ZIP --url URL --out FILE
 //                 [--private-key-env NAME] [--expires-in-days N]   서명된 updates/latest.json 생성

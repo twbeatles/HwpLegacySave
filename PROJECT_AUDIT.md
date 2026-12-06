@@ -1,6 +1,8 @@
 # Project Audit
 
 > [!NOTE]
+> **UI·UX 점검 (`v1.6.0`, 2026-12-06):** 용어를 "HWP 저장 고정"으로 통일하고, 스위치 문구가 선택한 한글의 실제 적용 여부를 보여 주도록 바꿨으며, 화면을 재배치하고(고급 설정 접힘), GUI 기능에 대응하는 CLI 명령(`status`·`mode`·`compatible`·`verify`·`shortcut`·`associate`)을 추가했습니다. 자세한 내용은 [docs/UX-REVIEW.md](docs/UX-REVIEW.md)를 참고하세요. 자동 테스트 397개 통과(건너뜀 3).
+>
 > **후속 조치 완료 (`v1.5.2`, 2026-12-06):** 아래 감사에서 식별된 `ISSUE-001`~`ISSUE-007`, 주요 보완점(HTTPS 매 홉 리다이렉트 강제, 열려 있는 `.hwpx` 공유 위반 안내, CI `git pull --rebase`/`push` 종료 코드 검사, `LauncherWindowController` 분리 및 `net48` `--smoke` 불변조건 검증), 문서 불일치 4건이 모두 반영되었으며, `Build-Local.ps1` 기준 **369/369 passed, 0 failed, 3 skipped** 및 `--smoke`/x86 프로파일러 프로브 통과를 확인했습니다.
 
 ## 1. Executive Summary

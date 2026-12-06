@@ -27,7 +27,7 @@ public partial class MainWindow
         {
             var source = new OpenFileDialog
             {
-                Title = "내보낼 HWPX 문서 선택",
+                Title = "HWP로 변환할 HWPX 문서 선택",
                 Filter = "한글 표준 문서|*.hwpx",
                 CheckFileExists = true,
             };
@@ -35,7 +35,7 @@ public partial class MainWindow
 
             var destination = new SaveFileDialog
             {
-                Title = "새 HWP 파일로 내보내기",
+                Title = "변환한 HWP 파일을 저장할 위치",
                 Filter = "한글 문서|*.hwp",
                 DefaultExt = ".hwp",
                 FileName = Path.GetFileNameWithoutExtension(source.FileName),
@@ -46,7 +46,7 @@ public partial class MainWindow
 
             await RunCancellableOperation(async token =>
             {
-                ActivityStatus.Text = "HWP로 내보내는 중입니다. 한글에서 파일 접근을 물으면 허용하세요.";
+                ActivityStatus.Text = "HWP 파일로 변환하는 중입니다. 한글에서 파일 접근을 물으면 허용하세요.";
                 HwpxExportResult result;
                 try
                 {
@@ -55,7 +55,7 @@ public partial class MainWindow
                 }
                 catch (HangulAlreadyRunningException)
                 {
-                    ActivityStatus.Text = "열려 있는 문서를 저장하고 한글을 모두 닫은 뒤 내보내기를 다시 시도하세요.";
+                    ActivityStatus.Text = "열려 있는 문서를 저장하고 한글을 모두 닫은 뒤 변환을 다시 시도하세요.";
                     return;
                 }
                 catch (InvalidDataException error)
@@ -64,7 +64,7 @@ public partial class MainWindow
                     return;
                 }
                 string engine = result.Version is null ? "한글 오토메이션 버전을 확인할 수 없습니다." : $"한글 오토메이션 {result.Version}";
-                ActivityStatus.Text = $"HWP 파일을 저장했습니다. {destination.FileName}\n{engine}";
+                ActivityStatus.Text = $"HWP 파일로 변환했습니다. {destination.FileName}\n{engine}";
                 if (result.CleanupWarning is not null) ActivityStatus.Text += $"\n{result.CleanupWarning}";
             });
         }

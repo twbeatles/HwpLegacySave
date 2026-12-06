@@ -27,6 +27,7 @@ internal static class LauncherCli
         "       hwp-save-hook inspect [--hwp EXE_OR_SHORTCUT_OR_FOLDER]\n" +
         "       hwp-save-hook list\n" +
         "       hwp-save-hook export-hwp INPUT.hwpx OUTPUT.hwp\n" +
+        SettingsCommands.Usage + "\n" +
         "       hwp-save-hook update-keygen --private-key-out FILE\n" +
         "       hwp-save-hook update-sign --version V --artifact ZIP --url URL --out FILE [--private-key-env NAME] [--expires-in-days N]\n" +
         "       hwp-save-hook update-verify --version V --artifact ZIP --manifest FILE";
@@ -48,6 +49,7 @@ internal static class LauncherCli
             return 2;
         }
         if (command == "export-hwp") return ExportCommand.ExportHwp(args);
+        if (SettingsCommands.Handles(command)) return SettingsCommands.Run(command, args[1..]);
         if (command is not ("plan" or "launch" or "inspect"))
         {
             Console.Error.WriteLine(Usage);

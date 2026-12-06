@@ -225,5 +225,64 @@ internal static class CliTests
             {
                 try { Directory.Delete(keyDir, recursive: true); } catch { /* best effort */ }
             }
+
+            // GUI 스위치·버튼과 같은 설정을 CLI에서도 다룬다(docs/UX-REVIEW.md 2.4). 사용자 설정을 건드리지 않게 임시 폴더를 쓴다.
+            string settingsDir = h.NewTempDir();
+            try
+            {
+                var settingsEnv = new Dictionary<string, string?> { ["HWPSAVEHOOK_SETTINGS_DIR"] = settingsDir };
+                var modeOff = await RunCliEnv(settingsEnv, "mode", "off");
+                h.Check("CLI settings: mode off writes the same file the GUI switch reads",
+                    modeOff.Code == 0 && !SaveHookSettings.ReadHookEnabled(settingsDir) && modeOff.Output.Contains("\"mode\": \"off\""));
+                var modeOn = await RunCliEnv(settingsEnv, "mode", "on");
+                h.Check("CLI settings: mode on", modeOn.Code == 0 && SaveHookSettings.ReadHookEnabled(settingsDir));
+                var compatOn = await RunCliEnv(settingsEnv, "compatible", "on");
+                h.Check("CLI settings: compatible on", compatOn.Code == 0 && SaveHookSettings.ReadCompatibleEnabled(settingsDir));
+                var badMode = await RunCliEnv(settingsEnv, "mode", "yes");
+                h.Check("CLI settings: mode rejects values other than on/off", badMode.Code == 2);
+                var relative = await RunCliEnv(new Dictionary<string, string?> { ["HWPSAVEHOOK_SETTINGS_DIR"] = "relative" }, "mode", "on");
+                h.Check("CLI settings: relative settings folder is rejected", relative.Code == 2);
+
+                string fakeLauncher = Path.Combine(settingsDir, "HwpSaveHook.exe");
+                File.WriteAllBytes(fakeLauncher, [0x4D, 0x5A]);
+                var status = await RunCliEnv(settingsEnv, "status", "--launcher", fakeLauncher);
+                h.Check("CLI status: reports saved mode, compatible flag and integration state as JSON",
+                    status.Code == 0 && status.Output.Contains("\"mode\": \"on\"") &&
+                    status.Output.Contains("\"compatible\": \"on\"") && status.Output.Contains("\"association\"") &&
+                    status.Output.Contains("\"shortcut\"") && status.Output.Contains("\"launcherExists\": true"));
+                var statusBadOption = await RunCliEnv(settingsEnv, "status", "--hwp", "x");
+                h.Check("CLI status: unknown option is rejected", statusBadOption.Code == 2);
+
+                string notHangul = Path.Combine(settingsDir, "plain.hwp");
+                File.WriteAllText(notHangul, "not a Hangul document");
+                var verifyUnknown = await RunCli("verify", notHangul);
+                h.Check("CLI verify: non-Hangul file returns 3 with format unknown",
+                    verifyUnknown.Code == 3 && verifyUnknown.Output.Contains("\"format\": \"unknown\""));
+                var verifyUsage = await RunCli("verify");
+                h.Check("CLI verify: missing file argument is a usage error", verifyUsage.Code == 2);
+
+                string shortcutPath = Path.Combine(settingsDir, "test.lnk");
+                var wrongLauncher = await RunCli("shortcut", "create", "--launcher", cli, "--shortcut", shortcutPath);
+                h.Check("CLI shortcut: refuses to point the icon at anything but HwpSaveHook.exe",
+                    wrongLauncher.Code == 2 && !File.Exists(shortcutPath));
+                var created = await RunCli("shortcut", "create", "--launcher", fakeLauncher, "--shortcut", shortcutPath);
+                h.Check("CLI shortcut: create makes an --open shortcut like the GUI button",
+                    created.Code == 0 && WindowsIntegration.GetShortcutStatus(shortcutPath, fakeLauncher) == IntegrationStatus.Enabled);
+                var removed = await RunCli("shortcut", "remove", "--shortcut", shortcutPath);
+                h.Check("CLI shortcut: remove", removed.Code == 0 && !File.Exists(shortcutPath));
+
+                var assocBad = await RunCliEnv(settingsEnv, "associate", "maybe");
+                h.Check("CLI associate: rejects values other than on/off", assocBad.Code == 2);
+                var assocWrongLauncher = await RunCliEnv(settingsEnv, "associate", "on", "--launcher", cli);
+                h.Check("CLI associate: refuses a launcher that is not HwpSaveHook.exe before touching the registry",
+                    assocWrongLauncher.Code == 2);
+                var help = await RunCli("--help");
+                h.Check("CLI help: lists the GUI-equivalent commands",
+                    help.Code == 0 && help.Output.Contains("hwp-save-hook mode on|off") && help.Output.Contains("hwp-save-hook verify FILE"));
+            }
+            finally
+            {
+                try { Directory.Delete(settingsDir, recursive: true); } catch { /* best effort */ }
+            }
     }
 }

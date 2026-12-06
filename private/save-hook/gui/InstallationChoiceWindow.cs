@@ -22,7 +22,7 @@ internal sealed class InstallationChoiceWindow : Window
         var layout = new DockPanel { Margin = new Thickness(20) };
         var help = new TextBlock
         {
-            Text = "한글이 여러 개 설치되어 있습니다. 앞으로 문서와 바로가기에서 사용할 경로를 고르세요.",
+            Text = "한글이 여러 개 설치되어 있습니다. HWP 저장 고정에 사용할 한글을 고르세요. 바탕화면 아이콘과 문서 더블클릭에도 이 한글을 사용합니다.",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 12)
         };
@@ -34,7 +34,7 @@ internal sealed class InstallationChoiceWindow : Window
         layout.Children.Add(buttons);
         var cancel = new Button { Content = "취소", IsCancel = true, MinWidth = 76, Margin = new Thickness(8, 12, 0, 0) };
         var automatic = new Button { Content = "자동 선택", MinWidth = 88, Margin = new Thickness(8, 12, 0, 0),
-            ToolTip = "검증된 빌드와 적용 가능한 빌드를 우선합니다." };
+            ToolTip = "HWP 저장 고정을 적용할 수 있는 한글을 자동으로 고릅니다." };
         var confirm = new Button { Content = "이 경로 사용", IsEnabled = false, IsDefault = true,
             MinWidth = 100, Margin = new Thickness(8, 12, 0, 0) };
         buttons.Children.Add(cancel);

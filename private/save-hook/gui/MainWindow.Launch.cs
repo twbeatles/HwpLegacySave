@@ -39,7 +39,6 @@ public partial class MainWindow
                     _useHook = SaveHookSettings.ReadHookEnabled();
                     _modeAvailable = true;
                     ModeSwitch.IsChecked = _useHook;
-                    ModeSettingStatus.Text = "바로가기나 문서 더블클릭 실행에도 이 설정이 적용됩니다.";
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException)
                 {
@@ -53,6 +52,7 @@ public partial class MainWindow
             {
                 _isUpdatingUi = false;
             }
+            if (_plan is not null) RefreshBuildStatus();
             UpdateButtons();
             return _allowCompatible != previousCompatible;
         }
@@ -80,17 +80,17 @@ public partial class MainWindow
                 SaveHookSettings.WriteHookEnabled(selected);
                 _useHook = selected;
                 _modeAvailable = true;
-                ModeSettingStatus.Text = "바로가기나 문서 더블클릭 실행에도 이 설정이 적용됩니다.";
-                ActivityStatus.Text = selected
-                    ? "다음 실행부터 HWP 저장 모드를 사용합니다."
-                    : "다음 실행부터 일반 모드를 사용합니다.";
+                ActivityStatus.Text = LauncherWindowController.FormatSaveModeToggled(selected);
+                if (_plan is not null) RefreshBuildStatus();
+                // 더블클릭 연동 문구는 저장 고정 상태를 반영한다.
+                RefreshIntegrationStatus();
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
             {
                 _isUpdatingUi = true;
                 try { ModeSwitch.IsChecked = _useHook; }
                 finally { _isUpdatingUi = false; }
-                ActivityStatus.Text = $"실행 모드를 저장하지 못했습니다. {error.Message}";
+                ActivityStatus.Text = $"HWP 저장 고정 설정을 저장하지 못했습니다. {error.Message}";
             }
             UpdateButtons();
         }
@@ -118,8 +118,8 @@ public partial class MainWindow
             if (_plan is LaunchPlan current && !await RefreshPlanAsync(current.HwpPath)) return;
 
             ActivityStatus.Text = selected
-                ? "검증되지 않은 버전에도 시도합니다. 저장한 뒤 파일 형식을 꼭 확인하세요."
-                : "검증된 한글 빌드에서만 HWP 저장 모드를 사용합니다.";
+                ? "검증 목록에 없는 한글에도 HWP 저장 고정을 시도합니다. 저장한 뒤 [저장 파일 형식 확인]으로 결과를 꼭 확인하세요."
+                : "검증된 한글에서만 HWP 저장 고정을 적용합니다.";
         }
 
         private async Task Start()
@@ -148,7 +148,7 @@ public partial class MainWindow
                 {
                     ShowPlan(null, manual: false);
                     HwpPath.Text = precheck.ChangedPath ?? "";
-                    throw new InvalidOperationException("지정한 한글 경로가 바뀌었습니다. [다시 찾기]를 누른 뒤 다시 시도하세요.");
+                    throw new InvalidOperationException("다른 창에서 사용할 한글 경로가 바뀌었습니다. [새로 고침]을 누른 뒤 다시 시도하세요.");
                 }
                 if (precheck.Outcome == LaunchPrecheckOutcome.ModeChanged)
                 {
@@ -158,13 +158,13 @@ public partial class MainWindow
                         LaunchPlan refreshed = await HwpInstallations.InspectWithTimeoutAsync(_ => CreatePlan(selected.HwpPath));
                         ShowPlan(refreshed, _isManualPath);
                     }
-                    throw new InvalidOperationException("HWP 저장 모드 설정이 바뀌었습니다. 스위치를 확인한 뒤 다시 시도하세요.");
+                    throw new InvalidOperationException("다른 창에서 HWP 저장 고정 설정이 바뀌었습니다. 스위치 상태를 확인한 뒤 다시 누르세요.");
                 }
                 LaunchPlan plan = precheck.Plan!;
                 if (precheck.Outcome == LaunchPrecheckOutcome.NeedsReview)
                 {
                     ShowPlan(plan, wasManual);
-                    ActivityStatus.Text = "한글의 적용 가능 상태가 바뀌었습니다. 실행 모드를 확인한 뒤 다시 누르세요.";
+                    ActivityStatus.Text = "선택한 한글의 상태가 바뀌어 HWP 저장 고정 적용 여부가 달라졌습니다. 위 안내를 확인한 뒤 다시 누르세요.";
                     return;
                 }
 
@@ -181,14 +181,14 @@ public partial class MainWindow
                     using (process)
                     {
                         ActivityStatus.Text = await Task.Run(() => process.WaitForExit(300))
-                            ? "시작한 한글 프로세스가 바로 종료됐습니다."
-                            : "한글을 일반 모드로 시작했습니다.";
+                            ? "시작한 한글이 바로 종료됐습니다. 이미 열린 한글 창이 있으면 그 창을 확인하세요."
+                            : "한글을 열었습니다(HWP 저장 고정 없이).";
                     }
                     return;
                 }
 
                 ActivityStatus.Text = "한글이 시작됐습니다.";
-                SetProfilingStatus("HWP 저장 준비를 확인하는 중입니다.");
+                SetProfilingStatus("HWP 저장 고정 적용을 확인하는 중입니다.");
                 var observation = new CancellationTokenSource();
                 _observation = observation;
                 bool continueObserving = false;
@@ -224,7 +224,7 @@ public partial class MainWindow
             catch (OperationCanceledException) when (observation.IsCancellationRequested) { }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)
             {
-                if (_observation == observation) SetProfilingStatus($"HWP 저장 상태를 확인하지 못했습니다. {error.Message}");
+                if (_observation == observation) SetProfilingStatus($"HWP 저장 고정 상태를 확인하지 못했습니다. {error.Message}");
             }
             finally { EndObservation(process, observation); }
         }

@@ -170,7 +170,7 @@ internal static class AuditHardeningTests
             h.Check("gui controller: busy mutex message is preserved when no Hangul process exists",
                 LauncherWindowController.FormatBusyLaunchMessage(RunningHangulState.None, mutexBusy) == mutexBusy);
             h.Check("gui controller: running unhooked Hangul message takes precedence over mutex fallback",
-                LauncherWindowController.FormatBusyLaunchMessage(RunningHangulState.SomeUnhooked, mutexBusy).Contains("HWP 저장 모드 없이"));
+                LauncherWindowController.FormatBusyLaunchMessage(RunningHangulState.SomeUnhooked, mutexBusy).Contains("HWP 저장 고정 없이"));
 
             LaunchPlan hookedPlan = new(
                 @"C:\HNC\Hwp.exe", true, "build-hash-match", @"C:\App\profiler\HwpSaveHookProfiler.dll",

@@ -40,6 +40,7 @@ public partial class MainWindow
         private bool _modeAvailable;
         private CancellationTokenSource? _cancellableOperation;
         private bool _closeAfterOperation;
+        private bool _advancedShown;
 
         public MainWindow() : this(smoke: false) { }
 
@@ -147,7 +148,7 @@ public partial class MainWindow
             }
             catch (TimeoutException)
             {
-                ActivityStatus.Text = "한글 설치 경로 확인이 지연됐습니다. [파일 선택…]으로 Hwp.exe를 직접 지정하거나 [다시 찾기]를 누르세요.";
+                ActivityStatus.Text = "한글 설치 경로 확인이 지연됐습니다. [파일 선택…]으로 Hwp.exe를 직접 지정하거나 [새로 고침]을 누르세요.";
             }
             catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException
                                           or Win32Exception or InvalidOperationException or InvalidDataException or NotSupportedException or SecurityException)
@@ -179,5 +180,19 @@ public partial class MainWindow
             CompatSwitch.IsEnabled = !_busy;
             UpdateButton.IsEnabled = !_busy;
             ExportButton.IsEnabled = !_busy;
+            RefreshModeDescription();
+        }
+
+        /// <summary>스위치 아래 문구를 스위치 상태가 아니라 선택한 한글에서의 실제 효과로 맞춘다.</summary>
+        private void RefreshModeDescription()
+        {
+            if (_modeAvailable) ModeSettingStatus.Text = LauncherWindowController.DescribeSaveMode(_useHook, _plan);
+            // 실험 옵션이 켜져 있거나 켜야 적용할 수 있는 한글이면 고급 설정을 펼쳐 둔다(사용자가 접는 것은 막지 않는다).
+            bool needsAdvanced = _allowCompatible || _plan?.Reason is "compatible-needs-opt-in" or "compatible-signature";
+            if (needsAdvanced && !_advancedShown)
+            {
+                AdvancedExpander.IsExpanded = true;
+                _advancedShown = true;
+            }
         }
 }
