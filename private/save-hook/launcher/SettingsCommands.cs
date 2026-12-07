@@ -4,9 +4,11 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security;
 using System.Text.Json.Nodes;
+using System.Xml;
 using HwpSaveHook.Launcher.Execution;
 using HwpSaveHook.Launcher.Inspection;
 using HwpSaveHook.Launcher.Platform;
+using HwpSaveHook.Launcher.Update;
 
 /// <summary>
 /// GUI 화면의 스위치·버튼과 같은 설정을 CLI에서 다룬다.
@@ -15,8 +17,18 @@ using HwpSaveHook.Launcher.Platform;
 [SupportedOSPlatform("windows")]
 internal static class SettingsCommands
 {
-    /// <summary>설정 폴더를 바꾼다(절대 경로). 테스트·자동화에서 사용자 설정을 건드리지 않기 위한 것이다.</summary>
+    /// <summary>
+    /// 설정 폴더를 바꾼다(절대 경로). 설정 파일(모드·호환·경로·연동 되돌리기 정보)만 격리한다.
+    /// 레지스트리 연동은 <see cref="ClassesPrefixVariable"/>를 함께 지정해야 격리된다.
+    /// </summary>
     internal const string SettingsDirectoryVariable = "HWPSAVEHOOK_SETTINGS_DIR";
+
+    /// <summary>
+    /// 더블클릭 연동이 쓰는 HKCU 하위 키(기본 Software\Classes)를 바꾼다. 테스트·자동화 전용이다.
+    /// 되돌리기 정보(설정 폴더)와 레지스트리가 서로 다른 곳을 가리키지 않도록 associate는 두 변수를 함께 요구한다.
+    /// </summary>
+    internal const string ClassesPrefixVariable = "HWPSAVEHOOK_CLASSES_PREFIX";
+    private const string UserClassesKey = @"Software\Classes";
     private const string LauncherExecutableName = "HwpSaveHook.exe";
 
     internal const string Usage =
@@ -33,7 +45,12 @@ internal static class SettingsCommands
     public static int Run(string command, string[] args)
     {
         string? settings;
-        try { settings = GetSettingsDirectory(); }
+        string? classesPrefix;
+        try
+        {
+            settings = GetSettingsDirectory();
+            classesPrefix = GetClassesPrefix();
+        }
         catch (ArgumentException error)
         {
             Console.Error.WriteLine(error.Message);
@@ -44,12 +61,12 @@ internal static class SettingsCommands
         {
             return command switch
             {
-                "status" => Status(args, settings),
+                "status" => Status(args, settings, classesPrefix),
                 "mode" => Toggle(args, "mode", value => SaveHookSettings.WriteHookEnabled(value, settings), settings),
                 "compatible" => Toggle(args, "compatible", value => SaveHookSettings.WriteCompatibleEnabled(value, settings), settings),
                 "verify" => Verify(args),
                 "shortcut" => Shortcut(args),
-                "associate" => Associate(args, settings),
+                "associate" => Associate(args, settings, classesPrefix),
                 _ => UsageError(),
             };
         }
@@ -68,6 +85,24 @@ internal static class SettingsCommands
         if (!Path.IsPathFullyQualified(folder))
             throw new ArgumentException($"{SettingsDirectoryVariable} requires an absolute path.");
         return Path.GetFullPath(folder);
+    }
+
+    /// <summary>
+    /// 테스트·자동화용 레지스트리 접두사. 실제 사용자 연결(Software\Classes)과 그 하위는 허용하지 않는다.
+    /// </summary>
+    internal static string? GetClassesPrefix()
+    {
+        string? value = Environment.GetEnvironmentVariable(ClassesPrefixVariable);
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        string prefix = value.Trim().TrimEnd('\\');
+        string[] parts = prefix.Split('\\');
+        if (prefix.StartsWith("\\", StringComparison.Ordinal) || prefix.Contains(':') ||
+            Array.Exists(parts, part => part.Length == 0 || part.Trim() is "." or ".."))
+            throw new ArgumentException($"{ClassesPrefixVariable} must be a relative HKCU key path such as Software\\HwpSaveHookTest\\Classes.");
+        if (prefix.Equals(UserClassesKey, StringComparison.OrdinalIgnoreCase) ||
+            prefix.StartsWith(UserClassesKey + "\\", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"{ClassesPrefixVariable} must not point at the real file associations ({UserClassesKey}).");
+        return prefix;
     }
 
     private static int UsageError(string? detail = null)
@@ -125,7 +160,7 @@ internal static class SettingsCommands
         return 0;
     }
 
-    private static int Status(string[] args, string? settings)
+    private static int Status(string[] args, string? settings, string? classesPrefix)
     {
         if (!TryParseOptions(args, 0, allowShortcut: false, out string? launcherOption, out _))
             return UsageError("Usage: hwp-save-hook status [--launcher HwpSaveHook.exe]");
@@ -163,10 +198,11 @@ internal static class SettingsCommands
         output["launcher"] = launcher;
         output["launcherExists"] = File.Exists(launcher);
         IntegrationStatus shortcut = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetDesktopShortcutPath(), launcher);
-        IntegrationStatus association = WindowsIntegration.GetFileAssociationStatus(launcher);
+        IntegrationStatus association = WindowsIntegration.GetFileAssociationStatus(launcher, classesPrefix);
         bool optedIn = WindowsIntegration.IsFileAssociationOptedIn(settings);
         output["shortcut"] = FormatStatus(shortcut);
         output["association"] = FormatStatus(association);
+        if (classesPrefix is not null) output["classesPrefix"] = classesPrefix;
         output["associationOptedIn"] = optedIn;
         output["associationNote"] = LauncherWindowController.DescribeAssociation(association, optedIn, useHook ?? false,
             association == IntegrationStatus.OtherDefaultApp ? WindowsIntegration.DescribeDefaultHwpApp() : null);
@@ -209,9 +245,34 @@ internal static class SettingsCommands
 
         string shortcut = Path.GetFullPath(shortcutOption ?? WindowsIntegration.GetDesktopShortcutPath());
         string launcher = ResolveLauncher(launcherOption);
+        string status = "created";
         if (args[0] == "remove")
         {
-            WindowsIntegration.RemoveShortcut(shortcut);
+            // GUI [삭제]와 같은 기준: 이 런처(--launcher)를 가리키는 --open 바로가기(.lnk)만 지운다.
+            if (!string.Equals(Path.GetExtension(shortcut), ".lnk", StringComparison.OrdinalIgnoreCase))
+                return UsageError($"--shortcut must be a .lnk file: {shortcut}");
+            if (!File.Exists(shortcut))
+            {
+                status = "absent";
+            }
+            else if (WindowsIntegration.GetShortcutStatus(shortcut, launcher) != IntegrationStatus.Enabled)
+            {
+                InstallDiagnostics.WriteJson(new JsonObject
+                {
+                    ["command"] = "shortcut",
+                    ["status"] = "not-owned",
+                    ["shortcut"] = shortcut,
+                    ["launcher"] = launcher,
+                    ["note"] = "The shortcut does not open this launcher with --open, so it was left in place. " +
+                               "Pass --launcher with the HwpSaveHook.exe the shortcut points to.",
+                });
+                return 2;
+            }
+            else
+            {
+                WindowsIntegration.RemoveShortcut(shortcut);
+                status = "removed";
+            }
         }
         else
         {
@@ -221,30 +282,36 @@ internal static class SettingsCommands
         InstallDiagnostics.WriteJson(new JsonObject
         {
             ["command"] = "shortcut",
-            ["status"] = args[0] == "create" ? "created" : "removed",
+            ["status"] = status,
             ["shortcut"] = shortcut,
             ["launcher"] = launcher,
         });
         return 0;
     }
 
-    private static int Associate(string[] args, string? settings)
+    private static int Associate(string[] args, string? settings, string? classesPrefix)
     {
         if (args.Length < 1 || ParseSwitch(args[0]) is not bool enable ||
             !TryParseOptions(args, 1, allowShortcut: false, out string? launcherOption, out _))
             return UsageError("Usage: hwp-save-hook associate on|off [--launcher HwpSaveHook.exe]");
 
+        // 되돌리기 정보(설정 폴더)와 레지스트리를 같은 쪽에 둔다. 한쪽만 격리하면 GUI의 자동 복구가
+        // 해제를 되돌리거나 원래 열기 명령 백업을 잃는다(PROJECT_AUDIT.md ISSUE-001).
+        if ((settings is null) != (classesPrefix is null))
+            return UsageError($"associate changes the registry: set both {SettingsDirectoryVariable} and {ClassesPrefixVariable} " +
+                              "to isolate it, or neither to change the real file associations the GUI uses.");
+
         string launcher = ResolveLauncher(launcherOption);
         if (enable)
         {
             if (!IsLauncherExecutable(launcher, out string? error)) return UsageError(error);
-            WindowsIntegration.EnableFileAssociation(launcher, settings);
+            WindowsIntegration.EnableFileAssociation(launcher, settings, classesPrefix);
         }
         else
         {
-            WindowsIntegration.DisableFileAssociation(settings);
+            WindowsIntegration.DisableFileAssociation(settings, classesPrefix);
         }
-        IntegrationStatus status = WindowsIntegration.GetFileAssociationStatus(launcher);
+        IntegrationStatus status = WindowsIntegration.GetFileAssociationStatus(launcher, classesPrefix);
         InstallDiagnostics.WriteJson(new JsonObject
         {
             ["command"] = "associate",
@@ -266,6 +333,20 @@ internal static class SettingsCommands
         if (!File.Exists(launcher))
         {
             error = $"Launcher not found: {launcher}. Pass --launcher PATH\\{LauncherExecutableName}.";
+            return false;
+        }
+        // 이름만 같은 다른 파일이면 바로가기·모든 한글 문서 더블클릭이 실패한다. 업데이트 스모크와 같은 기준으로 확인한다.
+        string directory = Path.GetDirectoryName(launcher)!;
+        bool complete;
+        try { complete = UpdateInstaller.CheckRuntimeFiles(directory); }
+        catch (Exception check) when (check is IOException or UnauthorizedAccessException or XmlException)
+        {
+            complete = false;
+        }
+        if (!complete)
+        {
+            error = $"{launcher} is not a complete launcher installation. The folder needs " +
+                    $"{string.Join(", ", UpdateInstaller.RequiredFiles)} from the release package.";
             return false;
         }
         error = null;

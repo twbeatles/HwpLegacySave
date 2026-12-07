@@ -112,7 +112,7 @@ CLI의 `launch`도 GUI와 같은 실행 경계를 사용합니다. 같은 세션
 
 ### GUI 설정과 같은 명령
 
-GUI의 스위치·버튼은 CLI 명령과 1:1로 대응합니다. 같은 설정 파일과 레지스트리를 쓰므로 한쪽에서 바꾸면 다른 쪽에도 보입니다. `plan`·`launch` 옵션은 그 실행에만 적용되고 저장된 설정을 바꾸지 않습니다.
+GUI의 스위치·버튼마다 대응하는 CLI 명령이 있습니다. 환경변수로 격리하지 않으면 같은 설정 파일과 레지스트리를 쓰므로 한쪽에서 바꾸면 다른 쪽에도 보입니다. `plan`·`launch` 옵션은 그 실행에만 적용되고 저장된 설정을 바꾸지 않습니다.
 
 | GUI | CLI |
 |---|---|
@@ -123,7 +123,15 @@ GUI의 스위치·버튼은 CLI 명령과 1:1로 대응합니다. 같은 설정 
 | 한글 문서 더블클릭에도 적용 | `associate on\|off [--launcher HwpSaveHook.exe]` |
 | 화면 전체 상태 | `status [--launcher HwpSaveHook.exe]` |
 
-바로가기와 더블클릭 연동은 CLI가 아니라 GUI 실행 파일을 가리켜야 하므로 `--launcher`로 `HwpSaveHook.exe`를 지정합니다(기본: CLI 옆의 `HwpSaveHook.exe`). 다른 이름의 실행 파일은 입력 오류(2)로 거부합니다. 설정 폴더는 `HWPSAVEHOOK_SETTINGS_DIR`(절대 경로)로 바꿀 수 있어 테스트·자동화에서 사용자 설정을 건드리지 않습니다. 설정·레지스트리 쓰기 실패는 `{"status": "failed"}`와 종료 코드 5입니다.
+바로가기와 더블클릭 연동은 CLI가 아니라 GUI 실행 파일을 가리켜야 하므로 `--launcher`로 `HwpSaveHook.exe`를 지정합니다. 기본값은 CLI 옆의 `HwpSaveHook.exe`인데, CLI 빌드 출력과 배포 폴더는 서로 다르고 릴리스 ZIP에는 CLI가 없으므로 보통 직접 지정해야 합니다. `--launcher`는 업데이트 스모크와 같은 기준으로 확인합니다. 같은 폴더에 `HwpSaveHook.exe`(관리 코드), `HwpSaveHook.exe.config`, `profiler\HwpSaveHookProfiler.dll`(x86)이 있어야 하며, 이름만 같은 파일이나 다른 이름의 실행 파일은 입력 오류(2)로 거부합니다.
+
+GUI와 다른 점:
+
+- `shortcut remove`는 GUI [삭제]와 같은 기준으로 `--launcher`를 `--open`으로 여는 `.lnk`만 지웁니다. `.lnk`가 아니면 입력 오류(2), 다른 런처 사본을 가리키면 `{"status": "not-owned"}`와 종료 코드 2로 남겨 두고, 파일이 없으면 `{"status": "absent"}`(0)입니다.
+- `shortcut create`의 아이콘은 런처 아이콘입니다. GUI는 선택한 한글의 `Hwp.exe` 아이콘을 씁니다.
+- `--shortcut`을 생략하면 실제 바탕화면의 바로가기를 만들거나 지웁니다.
+
+`HWPSAVEHOOK_SETTINGS_DIR`(절대 경로)는 **설정 파일**(모드·호환·경로·연동 되돌리기 정보)만 다른 폴더로 옮깁니다. 더블클릭 연동은 실제 `HKCU\Software\Classes`를 바꾸므로, 테스트·자동화에서 `associate`를 격리하려면 `HWPSAVEHOOK_CLASSES_PREFIX`(HKCU 기준 상대 키, 예: `Software\HwpSaveHookTest\Classes`)를 함께 지정합니다. 둘 중 하나만 지정한 `associate`는 입력 오류(2)로 거부합니다. 되돌리기 정보와 레지스트리가 서로 다른 곳에 있으면 GUI의 자동 복구가 해제를 되돌리거나 원래 열기 명령 백업을 잃기 때문입니다. `HWPSAVEHOOK_CLASSES_PREFIX`는 `Software\Classes`와 그 하위를 가리킬 수 없습니다. 설정·레지스트리 쓰기 실패는 `{"status": "failed"}`와 종료 코드 5입니다.
 
 ```powershell
 dotnet run --project private/save-hook/launcher -- status --launcher C:\Tools\HwpSaveHook\HwpSaveHook.exe

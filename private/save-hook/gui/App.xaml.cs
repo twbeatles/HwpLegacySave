@@ -84,6 +84,10 @@ public partial class App : Application
             return;
         }
 
+        // 일반 창·문서 열기 모드의 마지막 방어선. 개별 처리기의 예외 필터가 놓친 예외로 런처가
+        // 안내 없이 종료되지 않게 한다(--smoke·--export-worker·업데이트 도우미는 자체 처리).
+        DispatcherUnhandledException += OnUnexpectedError;
+
         var (isOpenMode, forwardedArgs) = SaveHookSettings.ParseOpenArgs(e.Args);
         if (!isOpenMode)
         {
@@ -213,6 +217,25 @@ public partial class App : Application
     }
 
     private const string Title = "한글 HWP 저장 런처";
+
+    private bool _reportingUnexpectedError;
+
+    private void OnUnexpectedError(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        e.Handled = true;
+        if (_reportingUnexpectedError) return; // 안내 창이 떠 있는 동안 반복되는 예외로 창이 쌓이지 않게 한다.
+        _reportingUnexpectedError = true;
+        try
+        {
+            MessageBox.Show($"예상하지 못한 오류가 발생했습니다. 작업을 다시 시도하거나 런처를 다시 실행해 주세요.\n{e.Exception.Message}",
+                Title, MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        catch (Exception) { /* 안내조차 띄울 수 없으면 조용히 계속한다. */ }
+        finally
+        {
+            _reportingUnexpectedError = false;
+        }
+    }
 
     /// <summary>투명 실행의 WPF 상호작용. 판정과 대기는 <see cref="TransparentRunner"/>가 맡는다.</summary>
     private sealed class WpfTransparentInteraction(Dispatcher dispatcher, TransparentProgress? progress = null)

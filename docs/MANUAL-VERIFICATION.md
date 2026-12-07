@@ -112,3 +112,5 @@ Windows x64와 Windows ARM64 에뮬레이션에서 확인한 결과를 구분해
 | 검증 목록에 없지만 구조가 같은 한글을 고른다 | [고급 설정]이 자동으로 펼쳐지고 스위치 문구가 실험 옵션을 안내한다 |
 | 더블클릭 연동 ON 상태에서 저장 고정 OFF | 연동 문구가 "… 'HWP 저장 고정'이 꺼져 있어 기본 동작대로 열립니다"로 바뀐다 |
 | CLI `mode off` 실행 후 런처 창을 다시 활성화 | 스위치가 OFF로 바뀌고 문구도 함께 갱신된다 |
+| `HWPSAVEHOOK_SETTINGS_DIR`만 지정하고 CLI `associate on --launcher <배포 폴더>\HwpSaveHook.exe` | 종료 코드 2와 `HWPSAVEHOOK_CLASSES_PREFIX`를 함께 지정하라는 안내. 런처 창의 더블클릭 연동 스위치와 실제 연결은 바뀌지 않는다 |
+| GUI로 바탕화면 아이콘을 만든 뒤, 다른 폴더의 런처를 `--launcher`로 지정해 CLI `shortcut remove` | `{"status": "not-owned"}`와 종료 코드 2. 바탕화면 아이콘은 그대로 남고 GUI는 계속 [삭제]로 표시한다 |

@@ -265,17 +265,99 @@ internal static class CliTests
                 var wrongLauncher = await RunCli("shortcut", "create", "--launcher", cli, "--shortcut", shortcutPath);
                 h.Check("CLI shortcut: refuses to point the icon at anything but HwpSaveHook.exe",
                     wrongLauncher.Code == 2 && !File.Exists(shortcutPath));
-                var created = await RunCli("shortcut", "create", "--launcher", fakeLauncher, "--shortcut", shortcutPath);
+                // ISSUE-003: 이름만 HwpSaveHook.exe인 파일(2바이트)은 런처로 인정하지 않는다.
+                var fakeCreate = await RunCli("shortcut", "create", "--launcher", fakeLauncher, "--shortcut", shortcutPath);
+                h.Check("CLI shortcut: refuses a file that is only named HwpSaveHook.exe",
+                    fakeCreate.Code == 2 && !File.Exists(shortcutPath) && fakeCreate.Error.Contains("not a complete launcher installation"));
+
+                string launcherA = CreateLauncherLayout(Path.Combine(settingsDir, "a"));
+                string launcherB = CreateLauncherLayout(Path.Combine(settingsDir, "b"));
+                var created = await RunCli("shortcut", "create", "--launcher", launcherA, "--shortcut", shortcutPath);
                 h.Check("CLI shortcut: create makes an --open shortcut like the GUI button",
-                    created.Code == 0 && WindowsIntegration.GetShortcutStatus(shortcutPath, fakeLauncher) == IntegrationStatus.Enabled);
-                var removed = await RunCli("shortcut", "remove", "--shortcut", shortcutPath);
-                h.Check("CLI shortcut: remove", removed.Code == 0 && !File.Exists(shortcutPath));
+                    created.Code == 0 && WindowsIntegration.GetShortcutStatus(shortcutPath, launcherA) == IntegrationStatus.Enabled);
+
+                // ISSUE-002: remove는 GUI [삭제]처럼 이 런처의 .lnk만 지운다.
+                string victim = Path.Combine(settingsDir, "victim.docx");
+                File.WriteAllText(victim, "user document");
+                var removeDocument = await RunCli("shortcut", "remove", "--launcher", launcherA, "--shortcut", victim);
+                h.Check("CLI shortcut: remove refuses a non-.lnk file and keeps it",
+                    removeDocument.Code == 2 && File.Exists(victim));
+                string otherShortcut = Path.Combine(settingsDir, "other.lnk");
+                var otherCreated = await RunCli("shortcut", "create", "--launcher", launcherB, "--shortcut", otherShortcut);
+                var removeOther = await RunCli("shortcut", "remove", "--launcher", launcherA, "--shortcut", otherShortcut);
+                h.Check("CLI shortcut: remove keeps a shortcut that opens another launcher copy",
+                    otherCreated.Code == 0 && removeOther.Code == 2 && File.Exists(otherShortcut) &&
+                    removeOther.Output.Contains("\"status\": \"not-owned\""));
+                var removed = await RunCli("shortcut", "remove", "--launcher", launcherA, "--shortcut", shortcutPath);
+                h.Check("CLI shortcut: remove", removed.Code == 0 && !File.Exists(shortcutPath) &&
+                    removed.Output.Contains("\"status\": \"removed\""));
+                var removedAgain = await RunCli("shortcut", "remove", "--launcher", launcherA, "--shortcut", shortcutPath);
+                h.Check("CLI shortcut: removing a missing shortcut is reported as absent",
+                    removedAgain.Code == 0 && removedAgain.Output.Contains("\"status\": \"absent\""));
 
                 var assocBad = await RunCliEnv(settingsEnv, "associate", "maybe");
                 h.Check("CLI associate: rejects values other than on/off", assocBad.Code == 2);
                 var assocWrongLauncher = await RunCliEnv(settingsEnv, "associate", "on", "--launcher", cli);
                 h.Check("CLI associate: refuses a launcher that is not HwpSaveHook.exe before touching the registry",
                     assocWrongLauncher.Code == 2);
+
+                // ISSUE-001: 되돌리기 정보와 레지스트리 중 한쪽만 격리하면 거부한다.
+                string testClasses = $@"Software\HwpSaveHookCliTest-{Guid.NewGuid():N}\Classes";
+                string testRoot = testClasses[..testClasses.LastIndexOf('\\')];
+                var realBefore = SnapshotUserCommands();
+                bool backupBefore = File.Exists(SaveHookSettings.GetAssociationBackupFilePath());
+                try
+                {
+                    var settingsOnly = await RunCliEnv(settingsEnv, "associate", "on", "--launcher", launcherA);
+                    h.Check("CLI associate: settings folder alone is refused (registry would not be isolated)",
+                        settingsOnly.Code == 2 && settingsOnly.Error.Contains("HWPSAVEHOOK_CLASSES_PREFIX") &&
+                        !File.Exists(SaveHookSettings.GetAssociationBackupFilePath(settingsDir)));
+                    var prefixOnly = await RunCliEnv(new Dictionary<string, string?> { ["HWPSAVEHOOK_CLASSES_PREFIX"] = testClasses },
+                        "associate", "off");
+                    h.Check("CLI associate: registry prefix alone is refused (undo information would not be isolated)",
+                        prefixOnly.Code == 2);
+                    var realPrefix = await RunCliEnv(new Dictionary<string, string?>
+                    {
+                        ["HWPSAVEHOOK_SETTINGS_DIR"] = settingsDir,
+                        ["HWPSAVEHOOK_CLASSES_PREFIX"] = @"Software\Classes\Sub",
+                    }, "associate", "off");
+                    h.Check("CLI associate: a prefix inside the real Software\\Classes is refused", realPrefix.Code == 2);
+
+                    var isolatedEnv = new Dictionary<string, string?>
+                    {
+                        ["HWPSAVEHOOK_SETTINGS_DIR"] = settingsDir,
+                        ["HWPSAVEHOOK_CLASSES_PREFIX"] = testClasses,
+                    };
+                    var assocOn = await RunCliEnv(isolatedEnv, "associate", "on", "--launcher", launcherA);
+                    if (assocOn.Code == 5)
+                    {
+                        // .hwp가 한글이 아닌 다른 앱에 연결된 PC에서는 연동을 켤 대상이 없다(GUI와 같은 거부).
+                        h.Skip("CLI associate: isolated on/off (this PC maps .hwp to a non-Hangul app)");
+                    }
+                    else
+                    {
+                        h.Check("CLI associate: isolated on wraps the test key and keeps undo info in the test folder",
+                            assocOn.Code == 0 && assocOn.Output.Contains("\"association\": \"enabled\"") &&
+                            WindowsIntegration.GetFileAssociationStatus(launcherA, testClasses) == IntegrationStatus.Enabled &&
+                            File.Exists(SaveHookSettings.GetAssociationBackupFilePath(settingsDir)));
+                        var isolatedStatus = await RunCliEnv(isolatedEnv, "status", "--launcher", launcherA);
+                        h.Check("CLI status: reads the isolated association",
+                            isolatedStatus.Code == 0 && isolatedStatus.Output.Contains("\"association\": \"enabled\"") &&
+                            isolatedStatus.Output.Contains("\"associationOptedIn\": true"));
+                        var assocOff = await RunCliEnv(isolatedEnv, "associate", "off");
+                        h.Check("CLI associate: isolated off restores the test key and removes the undo info",
+                            assocOff.Code == 0 &&
+                            WindowsIntegration.GetFileAssociationStatus(launcherA, testClasses) == IntegrationStatus.Disabled &&
+                            !File.Exists(SaveHookSettings.GetAssociationBackupFilePath(settingsDir)));
+                    }
+                    h.Check("CLI associate: the real file associations and GUI undo info are untouched",
+                        SnapshotUserCommands().SequenceEqual(realBefore) &&
+                        File.Exists(SaveHookSettings.GetAssociationBackupFilePath()) == backupBefore);
+                }
+                finally
+                {
+                    try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(testRoot, throwOnMissingSubKey: false); } catch { /* best effort */ }
+                }
                 var help = await RunCli("--help");
                 h.Check("CLI help: lists the GUI-equivalent commands",
                     help.Code == 0 && help.Output.Contains("hwp-save-hook mode on|off") && help.Output.Contains("hwp-save-hook verify FILE"));
@@ -284,5 +366,49 @@ internal static class CliTests
             {
                 try { Directory.Delete(settingsDir, recursive: true); } catch { /* best effort */ }
             }
+    }
+    /// <summary>업데이트 스모크가 인정하는 최소 런처 배치(관리 EXE, .config, x86 프로파일러)를 만든다.</summary>
+    private static string CreateLauncherLayout(string directory)
+    {
+        Directory.CreateDirectory(Path.Combine(directory, "profiler"));
+        string launcher = Path.Combine(directory, UpdateInstaller.RequiredFiles[0]);
+        File.Copy(typeof(SaveHookLauncher).Assembly.Location, launcher, overwrite: true);
+        File.WriteAllText(Path.Combine(directory, UpdateInstaller.RequiredFiles[1]), "<?xml version=\"1.0\"?><configuration />");
+        File.WriteAllBytes(Path.Combine(directory, UpdateInstaller.RequiredFiles[2]), MinimalX86NativeImage());
+        return launcher;
+    }
+
+    /// <summary>CLR 헤더가 없는 PE32(x86) 이미지. 섹션 없이 헤더만 있다.</summary>
+    private static byte[] MinimalX86NativeImage()
+    {
+        var image = new byte[0x138];
+        void U16(int offset, ushort value) => BitConverter.GetBytes(value).CopyTo(image, offset);
+        void U32(int offset, uint value) => BitConverter.GetBytes(value).CopyTo(image, offset);
+        U16(0x00, 0x5A4D);       // MZ
+        U32(0x3C, 0x40);         // e_lfanew
+        U32(0x40, 0x00004550);   // PE\0\0
+        U16(0x44, 0x014C);       // Machine: x86
+        U16(0x46, 0);            // NumberOfSections
+        U16(0x54, 0xE0);         // SizeOfOptionalHeader
+        U16(0x56, 0x2102);       // Characteristics: EXECUTABLE_IMAGE | 32BIT_MACHINE | DLL
+        U16(0x58, 0x10B);        // PE32
+        U32(0x58 + 92, 16);      // NumberOfRvaAndSizes (CLR 디렉터리는 0)
+        return image;
+    }
+
+    /// <summary>실제 HKCU 한글 문서 열기 명령(.hwp 연결 ProgId와 한글 ProgId 전부).</summary>
+    private static List<string> SnapshotUserCommands()
+    {
+        var progIds = new SortedSet<string>(WindowsIntegration.FindHangulProgIds(), StringComparer.OrdinalIgnoreCase)
+        {
+            WindowsIntegration.ResolveHwpProgId().ProgId,
+        };
+        var values = new List<string>();
+        foreach (string progId in progIds)
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"Software\Classes\{progId}\shell\open\command");
+            values.Add($"{progId}={key?.GetValue(null, null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "<none>"}");
+        }
+        return values;
     }
 }

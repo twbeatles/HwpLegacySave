@@ -118,8 +118,11 @@ internal static class MaintenanceTests
                 // 다른 창이 설정을 쓰는 중(공유 위반)에도 OFF로 잘못 읽지 않는다.
                 SaveHookSettings.WriteHookEnabled(true, settingsDir);
                 var locked = new FileStream(SaveHookSettings.GetModeFilePath(settingsDir), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-                _ = Task.Run(async () => { await Task.Delay(60); locked.Dispose(); });
+                // 스레드풀이 바쁜 CI에서도 해제가 판독 재시도 한도(약 400ms) 안에 일어나도록 전용 스레드에서 푼다.
+                var release = new Thread(() => { Thread.Sleep(60); locked.Dispose(); }) { IsBackground = true };
+                release.Start();
                 h.Check("settings: retries while another writer holds the file", SaveHookSettings.ReadHookEnabled(settingsDir));
+                release.Join();
                 using (var lockedMode = new FileStream(SaveHookSettings.GetModeFilePath(settingsDir), FileMode.Open, FileAccess.Read, FileShare.None))
                 {
                     bool reported = false;

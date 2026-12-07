@@ -68,7 +68,7 @@
 | 문서 더블클릭 연동 | 스위치 | 없음 | `associate on\|off` |
 | 전체 상태 | 화면 | 없음 | `status` |
 
-`plan`·`launch`의 옵션은 이전처럼 그 실행에만 적용됩니다(저장된 GUI 설정을 바꾸지 않음). `status`는 저장된 설정과 연동 상태를 JSON으로 보여 주므로 GUI와 같은 상태를 스크립트에서 확인할 수 있습니다. 설정 위치는 `HWPSAVEHOOK_SETTINGS_DIR`(절대 경로)로 바꿀 수 있어 테스트·자동화에서 사용자 설정을 건드리지 않습니다. 연동·바로가기는 GUI 실행 파일(`HwpSaveHook.exe`)을 가리켜야 하므로 `--launcher PATH`로 지정합니다(기본: CLI 옆의 `HwpSaveHook.exe`).
+`plan`·`launch`의 옵션은 이전처럼 그 실행에만 적용됩니다(저장된 GUI 설정을 바꾸지 않음). `status`는 저장된 설정과 연동 상태를 JSON으로 보여 주므로 GUI와 같은 상태를 스크립트에서 확인할 수 있습니다. 설정 파일 위치는 `HWPSAVEHOOK_SETTINGS_DIR`(절대 경로)로 바꿀 수 있습니다. 이 변수는 설정 파일만 옮기며, 더블클릭 연동(레지스트리)을 격리하려면 `HWPSAVEHOOK_CLASSES_PREFIX`를 함께 지정해야 합니다. 한쪽만 지정한 `associate`는 거부합니다(자세한 내용은 [BUILD.md](BUILD.md)). 연동·바로가기는 GUI 실행 파일(`HwpSaveHook.exe`)을 가리켜야 하므로 `--launcher PATH`로 지정합니다(기본: CLI 옆의 `HwpSaveHook.exe`). `shortcut remove`는 GUI [삭제]와 같이 그 런처의 `.lnk`만 지웁니다.
 
 ## 3. 문구 변경 요약
 

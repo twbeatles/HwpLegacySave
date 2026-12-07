@@ -63,6 +63,15 @@
 
 ---
 
+## 🧩 실행 환경
+
+- **64비트 Windows 10/11.** 런처(`HwpSaveHook.exe`)는 x64 전용이라 32비트 Windows에서는 실행되지 않습니다.
+- **.NET Framework 4.8.** Windows 10(1903 이후)과 Windows 11에는 기본으로 들어 있습니다.
+- **한컴오피스 한글.** HWP 저장 고정은 x86 .NET 기반 `Hwp.exe`(한글 2018·2022·2024 등)에만 적용됩니다. 아래 [버전별 검증 현황](#-한글-버전별-검증-현황)을 참고하세요.
+- 배포 ZIP을 푼 폴더 구성(`HwpSaveHook.exe`, `HwpSaveHook.exe.config`, `profiler\HwpSaveHookProfiler.dll`)을 그대로 유지해야 합니다.
+
+---
+
 ## 🚀 빠른 시작 가이드 (사용 방법)
 
 복잡한 설정 없이 간편하게 사용할 수 있습니다.
