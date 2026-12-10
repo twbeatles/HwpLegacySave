@@ -68,9 +68,16 @@ public partial class MainWindow
                     : "이 빌드를 승인했지만 HWP 저장 고정을 적용할 수 없습니다. 위 안내를 확인하세요.";
         }
 
-        /// <summary>한컴 업데이트로 빌드가 바뀌었으면 한 번 알린다.</summary>
+        /// <summary>표시할 빌드 변경 안내(경로, SHA-256, 문구). 사용자에게 보인 뒤 확인 처리한다.</summary>
+        private (string Path, string Sha, string Text)? _buildNotice;
+
+        /// <summary>
+        /// 한컴 업데이트로 빌드가 바뀌었으면 안내를 준비한다. 확인 처리(<see cref="ShowStatusWithBuildNotice"/>)를 하기 전까지는
+        /// 다음 계획 표시나 다음 실행에서도 다시 나온다. 바로 뒤에 다른 문구가 덮어도 안내가 사라지지 않게 하려는 것이다.
+        /// </summary>
         private void NotifyBuildChange(LaunchPlan plan)
         {
+            _buildNotice = null;
             if (plan.ActualSha256 is not string sha) return;
             string? previous;
             try { previous = SaveHookSettings.ObserveBuild(plan.HwpPath, sha, plan.BuildLabel); }
@@ -78,11 +85,31 @@ public partial class MainWindow
             {
                 return; // 안내용 기록이다. 실패해도 다른 기능에 영향을 주지 않는다.
             }
-            if (previous is not null) ActivityStatus.Text = LauncherWindowController.DescribeBuildChange(previous, plan);
+            if (previous is null) return;
+            string text = LauncherWindowController.DescribeBuildChange(previous, plan);
+            _buildNotice = (plan.HwpPath, sha, text);
+            ActivityStatus.Text = text;
+        }
+
+        /// <summary>
+        /// 준비된 빌드 변경 안내를 상태 문구 앞에 붙이고 확인 처리한다. 붙인 안내를 돌려준다
+        /// (시작할 때 뒤이은 업데이트 결과·변환 경고 문구에도 다시 붙인다).
+        /// </summary>
+        private string? ShowStatusWithBuildNotice(string status)
+        {
+            if (_buildNotice is not var (path, sha, text))
+            {
+                ActivityStatus.Text = status;
+                return null;
+            }
+            ActivityStatus.Text = LauncherWindowController.JoinStatus(text, status);
+            _buildNotice = null;
+            SaveHookSettings.AcknowledgeBuildChange(path, sha);
+            return text;
         }
 
         /// <summary>지난번 이후 후킹한 한글에서 HWPX 변환이 감지됐으면 알린다. 알렸으면 true.</summary>
-        private async Task<bool> ShowConversionAlertsAsync()
+        private async Task<bool> ShowConversionAlertsAsync(string? buildNotice = null)
         {
             try
             {
@@ -94,7 +121,7 @@ public partial class MainWindow
                     return message;
                 });
                 if (text is null) return false;
-                ActivityStatus.Text = text;
+                ActivityStatus.Text = LauncherWindowController.JoinStatus(text, buildNotice);
                 return true;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
@@ -155,12 +182,21 @@ public partial class MainWindow
                 // 자가 진단은 스위치와 관계없이 HWP 저장 고정으로 연다. 적용할 수 없는 빌드면 그 사유를 알린다.
                 LaunchPlan plan = await HwpInstallations.InspectWithTimeoutAsync(_ => CreatePlan(selected.HwpPath),
                     cancellationToken: token);
-                SelfTestSnapshot snapshot = await Task.Run(() => SaveSelfTest.Prepare(source), token);
-                ActivityStatus.Text = "자가 진단 중입니다. 열린 한글에서 내용을 조금 고쳐 저장(Ctrl+S)한 뒤 한글을 닫아 주세요.";
                 SelfTestOutcome outcome;
                 try
                 {
-                    outcome = await SaveSelfTest.RunAsync(plan, snapshot, AppDomain.CurrentDomain.BaseDirectory, token);
+                    // 적용할 수 없는 빌드이거나 한글이 실행 중이면 문서 사본을 만들지 않는다.
+                    SelfTestOutcome? blocked = await Task.Run(() => SaveSelfTest.CheckCanStart(plan), token);
+                    if (blocked is not null)
+                    {
+                        outcome = blocked;
+                    }
+                    else
+                    {
+                        SelfTestSnapshot snapshot = await Task.Run(() => SaveSelfTest.Prepare(source), token);
+                        ActivityStatus.Text = "자가 진단 중입니다. 열린 한글에서 내용을 조금 고쳐 저장(Ctrl+S)한 뒤 한글을 닫아 주세요.";
+                        outcome = await SaveSelfTest.RunAsync(plan, snapshot, AppDomain.CurrentDomain.BaseDirectory, token);
+                    }
                 }
                 catch (HangulAlreadyRunningException)
                 {
@@ -170,7 +206,8 @@ public partial class MainWindow
                 ActivityStatus.Text = $"저장 자가 진단: {outcome.Message}";
                 if (!outcome.Passed && outcome.Verdict != SelfTestVerdict.NotSaved)
                 {
-                    MessageBox.Show(this, outcome.Message + (outcome.EvidencePath is null ? "" : $"\n\n확인한 파일: {outcome.EvidencePath}"),
+                    MessageBox.Show(this, outcome.Message + (outcome.EvidencePath is null ? ""
+                            : $"\n\n확인한 파일: {outcome.EvidencePath}\n(자가 진단 사본은 {SaveSelfTest.Retention.Days}일 뒤 다음 진단 때 자동으로 지웁니다.)"),
                         Title, MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
             });

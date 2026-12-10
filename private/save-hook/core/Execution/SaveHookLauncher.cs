@@ -576,7 +576,8 @@ public static class SaveHookLauncher
                 startInfo.Environment.Remove($"{family}_{suffix}");
             }
         }
-        foreach (string name in new[] { TargetModeVariable, TargetTokenVariable, "HWP_SAVEHOOK_LOG" })
+        // 상속된 이전 실행의 대상 값을 지운다. HWP_SAVEHOOK_ALERT는 사용자가 정하는 동작 옵션이라 그대로 넘긴다.
+        foreach (string name in new[] { TargetModeVariable, TargetTokenVariable, TargetMvidVariable, "HWP_SAVEHOOK_LOG" })
         {
             startInfo.Environment.Remove(name);
         }

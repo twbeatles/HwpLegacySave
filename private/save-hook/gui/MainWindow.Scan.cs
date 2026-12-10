@@ -94,12 +94,13 @@ public partial class MainWindow
                 var previous = InstallationChoices.ItemsSource as string[] ?? [];
                 ShowPaths(previous, plan.HwpPath);
                 ShowPlan(plan, manual: true);
-                ActivityStatus.Text = "이 한글을 사용합니다. 바탕화면 아이콘과 문서 더블클릭에도 적용됩니다.";
+                ShowStatusWithBuildNotice("이 한글을 사용합니다. 바탕화면 아이콘과 문서 더블클릭에도 적용됩니다.");
             });
         }
 
         private async Task Scan(bool useAutomatic = false)
         {
+            _scanBuildNotice = null;
             await RunOperation(async () =>
             {
                 ActivityStatus.Text = "설치된 한글을 탐색하는 중입니다.";
@@ -155,15 +156,20 @@ public partial class MainWindow
                 if (needsChoice)
                 {
                     BuildStatus.Text = "한글이 여러 개 설치되어 있습니다. 목록에서 경로를 고른 뒤 [적용]을 누르거나 [자동 선택]을 누르세요.";
-                    ActivityStatus.Text = "고른 한글은 바탕화면 아이콘과 문서 더블클릭에도 사용합니다.";
+                    _scanBuildNotice = ShowStatusWithBuildNotice("고른 한글은 바탕화면 아이콘과 문서 더블클릭에도 사용합니다.");
                     return;
                 }
                 if (manual is null && automatic) SaveHookSettings.TryWriteDetectedPath(plan?.HwpPath);
-                ActivityStatus.Text = plan is null
+                string status = plan is null
                     ? "한글을 찾지 못했습니다. 설치 폴더나 Hwp.exe를 [파일 선택…]·[폴더 선택…]으로 지정하거나 경로를 붙여넣고 [적용]을 누르세요."
                     : DescribeRunningHangul(await Task.Run(HangulProcesses.GetState)) ?? "한글을 열 수 있습니다.";
+                // 빌드 변경 안내는 ShowPlan에서 준비만 하고, 마지막 상태 문구와 함께 보여 준 뒤 확인 처리한다.
+                _scanBuildNotice = ShowStatusWithBuildNotice(status);
             });
         }
+
+        /// <summary>마지막 Scan이 상태 문구에 붙여 보여 준 빌드 변경 안내. 시작할 때 이후 문구에도 다시 붙인다.</summary>
+        private string? _scanBuildNotice;
 
         private void ShowPaths(IEnumerable<string> paths, string? selectedPath, bool showSingleCandidate = false)
         {
@@ -190,6 +196,7 @@ public partial class MainWindow
             _isManualPath = manual;
             HwpPath.Text = plan?.HwpPath ?? "";
             if (plan is not null) NotifyBuildChange(plan);
+            else _buildNotice = null;
             RefreshBuildStatus();
             UpdateButtons();
         }

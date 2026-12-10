@@ -77,15 +77,18 @@ public partial class MainWindow
             _ = Task.Run(HwpxExport.CleanupAbandonedExports);
             _ = Task.Run(() => SaveHookSettings.PruneTempFiles());
             await Scan();
+            // 한컴 업데이트로 한글 빌드가 바뀐 안내는 뒤이은 문구에 덮이지 않게 함께 보여 준다.
+            string? buildNotice = _scanBuildNotice;
             UpdateResult? previous = UpdateInstaller.ConsumeResult(installDirectory);
             if (previous is not null)
             {
-                ActivityStatus.Text = LauncherWindowController.FormatUpdateOutcome(previous);
+                ActivityStatus.Text = LauncherWindowController.JoinStatus(
+                    LauncherWindowController.FormatUpdateOutcome(previous), buildNotice);
             }
             // 후킹한 한글이 HWPX로 바꿔 저장한 기록이 있으면 업데이트 결과보다 먼저 알린다.
-            bool alerted = await ShowConversionAlertsAsync();
+            bool alerted = await ShowConversionAlertsAsync(buildNotice);
             // 직전 업데이트 결과를 보여 준 경우에도 새 버전 확인은 한다. 버튼만 바꾸고 결과 문구는 덮지 않는다.
-            await CheckForUpdate(userInitiated: false, keepStatus: previous is not null || alerted);
+            await CheckForUpdate(userInitiated: false, keepStatus: previous is not null || alerted || buildNotice is not null);
             await RefreshBuildCatalogAsync(_shutdown.Token);
         }
 

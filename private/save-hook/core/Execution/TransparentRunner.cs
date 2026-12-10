@@ -111,6 +111,7 @@ public static class TransparentRunner
             }
 
             // 한컴 업데이트로 빌드가 바뀌었는지 기록한다. 바뀌었으면 일반 모드 확인 창에서 함께 알린다.
+            // 확인 창이 뜨지 않는 실행(그대로 후킹·OFF 등)은 안내를 남겨 두어, 다음에 런처 창을 열 때 알린다.
             string? previousBuild = await Task.Run(() => ops.ObserveBuild(plan), cancellationToken).ConfigureAwait(false);
 
             if (ShouldAskNormalMode(useHook, plan))
@@ -119,6 +120,11 @@ public static class TransparentRunner
                 string detail = SaveHookLauncher.DescribePlan(plan);
                 if (previousBuild is not null) detail = LauncherWindowController.DescribeBuildChange(previousBuild, plan) + "\n\n" + detail;
                 NormalModeChoice choice = interaction.ConfirmNormalMode(detail, CanTryThisBuild(plan));
+                if (previousBuild is not null)
+                {
+                    LaunchPlan shownPlan = plan;
+                    await Task.Run(() => ops.AcknowledgeBuildChange(shownPlan), cancellationToken).ConfigureAwait(false);
+                }
                 if (choice == NormalModeChoice.Cancel) return Ok();
                 if (choice == NormalModeChoice.TryThisBuild)
                 {
@@ -279,6 +285,9 @@ internal sealed record TransparentOperations(
     /// <summary>빌드 변경을 기록하고, 바뀌었으면 이전 빌드 이름을 돌려준다. 기본은 기록하지 않는다(테스트).</summary>
     public Func<LaunchPlan, string?> ObserveBuild { get; init; } = _ => null;
 
+    /// <summary>빌드 변경 안내를 사용자에게 보였다고 기록한다. 기본은 아무것도 하지 않는다(테스트).</summary>
+    public Action<LaunchPlan> AcknowledgeBuildChange { get; init; } = _ => { };
+
     /// <summary>이 빌드를 승인하고 같은 경로의 실행 계획을 다시 만든다. 기본은 계획을 그대로 돌려준다(테스트).</summary>
     public Func<LaunchPlan, LaunchPlan> ApproveBuild { get; init; } = plan => plan;
 
@@ -340,6 +349,10 @@ internal sealed record TransparentOperations(
             () => SaveHookLauncher.LaunchTransparent(plan, arguments, log, approved)))
     {
         ObserveBuild = ObserveBuildDefault,
+        AcknowledgeBuildChange = plan =>
+        {
+            if (plan.ActualSha256 is string sha) SaveHookSettings.AcknowledgeBuildChange(plan.HwpPath, sha);
+        },
         ApproveBuild = ApproveBuildDefault,
     };
 

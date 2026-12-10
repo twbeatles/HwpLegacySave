@@ -125,8 +125,10 @@ GUI의 스위치·버튼마다 대응하는 CLI 명령이 있습니다. 환경�
 | 바탕화면 아이콘 [만들기]/[삭제] | `shortcut create\|remove [--launcher HwpSaveHook.exe] [--shortcut FILE.lnk]` |
 | 한글 문서 더블클릭에도 적용 | `associate on\|off [--launcher HwpSaveHook.exe]` |
 | [이 빌드에 실험 적용] / [이 빌드의 실험 적용 취소] | `approve-build SHA256\|--hwp Hwp.exe`, `revoke-build SHA256\|--hwp Hwp.exe` |
-| [저장 자가 진단…] | `self-test --file DOC.hwp [--hwp PATH] [--work-dir DIR] [--allow-compatible]` (종료 코드 0: 통과, 3: 저장 안 함, 4: HWPX, 5: 적용 불가·고정 미실행·판정 불가) |
+| [저장 자가 진단…] | `self-test --file DOC.hwp [--hwp PATH] [--work-dir DIR] [--allow-compatible]` |
 | 화면 전체 상태 | `status [--launcher HwpSaveHook.exe]` (`approvedBuilds`, `buildCatalog` 포함) |
+
+자가 진단은 적용할 수 없는 빌드이거나 한글이 이미 실행 중이면 사본을 만들기 전에 종료 코드 5를 반환합니다. 통과하면 종료 코드 0을 반환하고 사본 정리를 시도합니다. 저장하지 않으면 3, HWPX 변환이 확인되면 4, 고정이 실행되지 않았거나 판정할 수 없으면 5를 반환합니다. JSON의 `copy`는 사본이 남아 있을 때 경로를 담습니다. 기본 작업 경로는 `%LOCALAPPDATA%\HwpSaveHook\self-test`이며 `--work-dir`로 바꿀 수 있습니다. 다음 자가 진단은 같은 작업 경로에서 14일이 지난 진단 산출물을 정리합니다. 다른 파일이나 하위 폴더가 있는 작업 폴더와 이번에 원본으로 고른 파일의 폴더는 보존합니다.
 
 바로가기와 더블클릭 연동은 CLI가 아니라 GUI 실행 파일을 가리켜야 하므로 `--launcher`로 `HwpSaveHook.exe`를 지정합니다. 기본값은 CLI 옆의 `HwpSaveHook.exe`인데, CLI 빌드 출력과 배포 폴더는 서로 다르고 릴리스 ZIP에는 CLI가 없으므로 보통 직접 지정해야 합니다. `--launcher`는 업데이트 스모크와 같은 기준으로 확인합니다. 같은 폴더에 `HwpSaveHook.exe`(관리 코드), `HwpSaveHook.exe.config`, `profiler\HwpSaveHookProfiler.dll`(x86)이 있어야 하며, 이름만 같은 파일이나 다른 이름의 실행 파일은 입력 오류(2)로 거부합니다.
 

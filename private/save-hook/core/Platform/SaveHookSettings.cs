@@ -155,48 +155,87 @@ public static class SaveHookSettings
         Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "seen-builds.txt");
 
     /// <summary>
-    /// 이 경로에서 본 빌드를 기록하고, 전에 다른 빌드를 봤으면 그 이름(없으면 "이전 빌드")을 돌려준다.
-    /// 처음 보는 경로이거나 같은 빌드면 null. 기록 실패는 실행에 영향을 주지 않는다.
+    /// 이 경로에서 본 빌드를 기록하고, 아직 사용자에게 알리지 않은 빌드 변경이 있으면 이전 빌드 이름
+    /// (없으면 "이전 빌드")을 돌려준다. 처음 보는 경로이거나 알릴 변경이 없으면 null.
+    /// 변경은 <see cref="AcknowledgeBuildChange"/>를 부를 때까지 계속 돌려준다. 기록하는 것과 사용자가 본 것을
+    /// 나눠야, 화면에 남지 않았거나 확인 창이 뜨지 않은 실행에서 안내가 조용히 사라지지 않는다.
+    /// 그사이 한 번 더 바뀌면 처음 이전 빌드 이름을 유지한다. 기록 실패는 실행에 영향을 주지 않는다.
     /// </summary>
     public static string? ObserveBuild(string hwpPath, string sha256, string? label, string? settingsDirectory = null)
     {
         try
         {
-            string file = GetSeenBuildsFilePath(settingsDirectory);
-            string text;
-            try { text = ReadSettingText(file); }
-            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { text = ""; }
-
-            var entries = new List<(string Path, string Sha, string Label)>();
-            foreach (string line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-            {
-                string[] parts = line.Split('\t');
-                if (parts.Length == 3 && IsSha256Hex(parts[1])) entries.Add((parts[0], parts[1], parts[2]));
-            }
-
+            List<SeenBuild> entries = ReadSeenBuilds(settingsDirectory);
             int index = entries.FindIndex(entry => string.Equals(entry.Path, hwpPath, StringComparison.OrdinalIgnoreCase));
             string normalized = sha256.ToUpperInvariant();
-            string cleanLabel = (label ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
-            string? previous = null;
+            string cleanLabel = CleanSeenField(label);
             if (index >= 0)
             {
-                if (string.Equals(entries[index].Sha, normalized, StringComparison.OrdinalIgnoreCase)) return null;
-                previous = string.IsNullOrWhiteSpace(entries[index].Label) ? "이전 빌드" : entries[index].Label;
-                entries[index] = (hwpPath, normalized, cleanLabel);
+                SeenBuild entry = entries[index];
+                if (string.Equals(entry.Sha, normalized, StringComparison.OrdinalIgnoreCase)) return entry.PendingPrevious;
+                string previous = entry.PendingPrevious ?? (string.IsNullOrWhiteSpace(entry.Label) ? "이전 빌드" : entry.Label);
+                entries[index] = new SeenBuild(hwpPath, normalized, cleanLabel, previous);
+                WriteSeenBuilds(entries, settingsDirectory);
+                return previous;
             }
-            else
-            {
-                entries.Add((hwpPath, normalized, cleanLabel));
-            }
-            WriteSettingAtomic(file, string.Join("\n", entries.Skip(Math.Max(0, entries.Count - 16))
-                .Select(entry => $"{entry.Path}\t{entry.Sha}\t{entry.Label}")) + "\n", settingsDirectory);
-            return previous;
+            entries.Add(new SeenBuild(hwpPath, normalized, cleanLabel, null));
+            WriteSeenBuilds(entries, settingsDirectory);
+            return null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
         {
             return null;
         }
     }
+
+    /// <summary>
+    /// 이 경로·빌드의 변경 안내를 사용자가 봤다고 기록한다. 그 사이 다른 빌드로 바뀌었으면(해시가 다르면) 그대로 둔다.
+    /// 실패는 무시한다(다음에 한 번 더 알릴 뿐이다).
+    /// </summary>
+    public static void AcknowledgeBuildChange(string hwpPath, string sha256, string? settingsDirectory = null)
+    {
+        try
+        {
+            List<SeenBuild> entries = ReadSeenBuilds(settingsDirectory);
+            int index = entries.FindIndex(entry => string.Equals(entry.Path, hwpPath, StringComparison.OrdinalIgnoreCase) &&
+                                                   string.Equals(entry.Sha, sha256, StringComparison.OrdinalIgnoreCase));
+            if (index < 0 || entries[index].PendingPrevious is null) return;
+            entries[index] = entries[index] with { PendingPrevious = null };
+            WriteSeenBuilds(entries, settingsDirectory);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException) { }
+    }
+
+    /// <summary>seen-builds.txt 한 줄: 경로, SHA-256, 이름, 아직 알리지 않은 이전 빌드 이름(없으면 빈 칸·생략).</summary>
+    private sealed record SeenBuild(string Path, string Sha, string Label, string? PendingPrevious);
+
+    private static List<SeenBuild> ReadSeenBuilds(string? settingsDirectory)
+    {
+        string text;
+        try { text = ReadSettingText(GetSeenBuildsFilePath(settingsDirectory)); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { text = ""; }
+
+        var entries = new List<SeenBuild>();
+        foreach (string line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            // v1.7.0의 세 칸 형식은 이미 알린 기록으로 읽는다.
+            string[] parts = line.Split('\t');
+            if (parts.Length is 3 or 4 && IsSha256Hex(parts[1]))
+            {
+                string? pending = parts.Length == 4 && !string.IsNullOrWhiteSpace(parts[3]) ? parts[3] : null;
+                entries.Add(new SeenBuild(parts[0], parts[1], parts[2], pending));
+            }
+        }
+        return entries;
+    }
+
+    private static void WriteSeenBuilds(List<SeenBuild> entries, string? settingsDirectory) =>
+        WriteSettingAtomic(GetSeenBuildsFilePath(settingsDirectory), string.Join("\n", entries.Skip(Math.Max(0, entries.Count - 16))
+            .Select(entry => $"{entry.Path}\t{entry.Sha}\t{entry.Label}\t{CleanSeenField(entry.PendingPrevious)}")) + "\n",
+            settingsDirectory);
+
+    private static string CleanSeenField(string? value) =>
+        (value ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
 
     // ----------------------------------------------------------------------------------------------
     // HWPX 전환 감지 경고를 마지막으로 보여 준 시각(UTC). 그 뒤에 기록된 감지만 다시 알린다.

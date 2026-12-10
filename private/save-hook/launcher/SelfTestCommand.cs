@@ -69,10 +69,21 @@ internal static class SelfTestCommand
                 return 3;
             }
 
-            SelfTestSnapshot snapshot = SaveSelfTest.Prepare(file, workDir);
-            Console.Error.WriteLine($"Opened a copy of the document: {snapshot.CopyPath}");
-            Console.Error.WriteLine("Edit it a little, save it (Ctrl+S), then close Hangul. Waiting...");
-            SelfTestOutcome outcome = SaveSelfTest.RunAsync(plan, snapshot, AppContext.BaseDirectory).GetAwaiter().GetResult();
+            // 적용할 수 없는 빌드이거나 한글이 실행 중이면 문서 사본을 만들지 않는다.
+            SelfTestOutcome? blocked = SaveSelfTest.CheckCanStart(plan);
+            SelfTestSnapshot? snapshot = null;
+            SelfTestOutcome outcome;
+            if (blocked is not null)
+            {
+                outcome = blocked;
+            }
+            else
+            {
+                snapshot = SaveSelfTest.Prepare(file, workDir);
+                Console.Error.WriteLine($"Opened a copy of the document: {snapshot.CopyPath}");
+                Console.Error.WriteLine("Edit it a little, save it (Ctrl+S), then close Hangul. Waiting...");
+                outcome = SaveSelfTest.RunAsync(plan, snapshot, AppContext.BaseDirectory).GetAwaiter().GetResult();
+            }
             InstallDiagnostics.WriteJson(new JsonObject
             {
                 ["command"] = "self-test",
@@ -89,7 +100,8 @@ internal static class SelfTestCommand
                 ["hwp"] = plan.HwpPath,
                 ["build"] = plan.BuildLabel,
                 ["reason"] = plan.Reason,
-                ["copy"] = snapshot.CopyPath,
+                // 통과하거나 시작하지 않았으면 사본을 지우므로 남은 경우에만 경로를 알린다.
+                ["copy"] = snapshot is not null && File.Exists(snapshot.CopyPath) ? snapshot.CopyPath : null,
                 ["evidence"] = outcome.EvidencePath,
                 ["note"] = outcome.Message,
             });

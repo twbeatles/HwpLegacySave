@@ -398,12 +398,52 @@ internal static class UpdateResilienceTests
             SaveHookSettings.ObserveBuild(@"C:\HNC\Hwp.exe", a, "한글 2024 13.0.0.4288", seen) is null);
         h.Check("build change: the same build again is not a change",
             SaveHookSettings.ObserveBuild(@"c:\hnc\HWP.EXE", a.ToUpperInvariant(), "한글 2024 13.0.0.4288", seen) is null);
-        h.Check("build change: a new hash reports the previous label once",
+        h.Check("build change: a new hash keeps reporting the previous label until it is acknowledged",
             SaveHookSettings.ObserveBuild(@"C:\HNC\Hwp.exe", b, "한글 2024 13.0.0.5000", seen) == "한글 2024 13.0.0.4288" &&
+            SaveHookSettings.ObserveBuild(@"C:\HNC\Hwp.exe", b, "한글 2024 13.0.0.5000", seen) == "한글 2024 13.0.0.4288");
+        SaveHookSettings.AcknowledgeBuildChange(@"C:\HNC\Hwp.exe", a, seen);
+        h.Check("build change: acknowledging another hash keeps the notice",
+            SaveHookSettings.ObserveBuild(@"C:\HNC\Hwp.exe", b, "한글 2024 13.0.0.5000", seen) == "한글 2024 13.0.0.4288");
+        SaveHookSettings.AcknowledgeBuildChange(@"c:\hnc\hwp.exe", b.ToLowerInvariant(), seen);
+        h.Check("build change: after acknowledging, the same build is no longer a change",
             SaveHookSettings.ObserveBuild(@"C:\HNC\Hwp.exe", b, "한글 2024 13.0.0.5000", seen) is null);
+        string c = new string('c', 64);
+        h.Check("build change: a second update before the notice is seen keeps the first previous build",
+            SaveHookSettings.ObserveBuild(@"C:\HNC\Hwp.exe", a, "한글 2024 13.0.0.4288", seen) == "한글 2024 13.0.0.5000" &&
+            SaveHookSettings.ObserveBuild(@"C:\HNC\Hwp.exe", c, "한글 2024 13.0.0.6000", seen) == "한글 2024 13.0.0.5000");
         h.Check("build change: other installations are tracked separately",
             SaveHookSettings.ObserveBuild(@"C:\Other\Hwp.exe", a, null, seen) is null &&
             SaveHookSettings.ObserveBuild(@"C:\Other\Hwp.exe", b, null, seen) == "이전 빌드");
+
+        string legacy = h.NewTempDir();
+        File.WriteAllText(SaveHookSettings.GetSeenBuildsFilePath(legacy), $"C:\\HNC\\Hwp.exe\t{a.ToUpperInvariant()}\t한글 2024 13.0.0.4288\n");
+        h.Check("build change: a v1.7.0 three-column record reads as already announced",
+            SaveHookSettings.ObserveBuild(@"C:\HNC\Hwp.exe", a, "한글 2024 13.0.0.4288", legacy) is null &&
+            SaveHookSettings.ObserveBuild(@"C:\HNC\Hwp.exe", b, "한글 2024 13.0.0.5000", legacy) == "한글 2024 13.0.0.4288");
+
+        h.Check("status: the build notice is kept beside later status lines, blanks are skipped",
+            LauncherWindowController.JoinStatus("업데이트 결과", null, "", "빌드 안내") == "업데이트 결과\n빌드 안내" &&
+            LauncherWindowController.JoinStatus("한글을 열 수 있습니다.") == "한글을 열 수 있습니다.");
+
+        // 한글이 연 문서로 런처가 다시 실행되면 그 한글의 환경(대상 MVID 등)을 물려받는다.
+        string? inheritedMvid = Environment.GetEnvironmentVariable(SaveHookLauncher.TargetMvidVariable);
+        string? inheritedAlert = Environment.GetEnvironmentVariable("HWP_SAVEHOOK_ALERT");
+        try
+        {
+            Environment.SetEnvironmentVariable(SaveHookLauncher.TargetMvidVariable, Guid.NewGuid().ToString("D"));
+            Environment.SetEnvironmentVariable("HWP_SAVEHOOK_ALERT", "0");
+            var unhookedPlan = new LaunchPlan(@"C:\HNC\Hwp.exe", false, "forced-no-hook", null, SaveHookLauncher.ProfilerClsid,
+                null, SaveHookLauncher.DefaultExpectedSha256, new Dictionary<string, string>());
+            var start = SaveHookLauncher.CreateStartInfo(unhookedPlan, applyProfiler: false, null, null);
+            h.Check("environment: an inherited target MVID is removed, the user's alert option is kept",
+                !start.Environment.ContainsKey(SaveHookLauncher.TargetMvidVariable) &&
+                start.Environment.TryGetValue("HWP_SAVEHOOK_ALERT", out string? alert) && alert == "0");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(SaveHookLauncher.TargetMvidVariable, inheritedMvid);
+            Environment.SetEnvironmentVariable("HWP_SAVEHOOK_ALERT", inheritedAlert);
+        }
 
         var plan = new LaunchPlan(@"C:\HNC\Hwp.exe", false, SaveHookLauncher.CompatibleNeedsOptInReason, null,
             SaveHookLauncher.ProfilerClsid, b, SaveHookLauncher.DefaultExpectedSha256, new Dictionary<string, string>())
@@ -586,7 +626,57 @@ internal static class UpdateResilienceTests
         var unhooked = new LaunchPlan(@"C:\HNC\Hwp.exe", false, "target-not-found", null, SaveHookLauncher.ProfilerClsid,
             null, SaveHookLauncher.DefaultExpectedSha256, new Dictionary<string, string>());
         SelfTestOutcome skipped = await SaveSelfTest.RunAsync(unhooked, untouched);
-        h.Check("self-test: an unhooked plan is not launched", skipped.Verdict == SelfTestVerdict.NotHooked);
+        h.Check("self-test: an unhooked plan is not launched and its copy is removed",
+            skipped.Verdict == SelfTestVerdict.NotHooked && !Directory.Exists(Path.GetDirectoryName(untouched.CopyPath)));
+
+        // 사본을 만들기 전에 시작할 수 있는지 확인한다.
+        h.Check("self-test: an unhooked plan is refused before any copy is made",
+            SaveSelfTest.CheckCanStart(unhooked, isHangulRunning: () => throw new InvalidOperationException()) is
+                { Verdict: SelfTestVerdict.NotHooked });
+        var hookedPlan = unhooked with { Hooked = true, Reason = "build-hash-match" };
+        bool runningRefused = false;
+        try { SaveSelfTest.CheckCanStart(hookedPlan, isHangulRunning: () => true); }
+        catch (HangulAlreadyRunningException) { runningRefused = true; }
+        h.Check("self-test: a running Hangul is refused before any copy is made",
+            runningRefused && SaveSelfTest.CheckCanStart(hookedPlan, isHangulRunning: () => false) is null);
+
+        h.Check("self-test: a passed run's copy can be discarded, a failed one stays as evidence until pruned",
+            SaveSelfTest.Discard(saved) && !File.Exists(saved.CopyPath) && File.Exists(zipped.CopyPath));
+        string foreign = Path.Combine(h.NewTempDir(), SaveSelfTest.CopyFileName);
+        File.WriteAllText(foreign, "keep");
+        h.Check("self-test: discard never deletes a file that is not a self-test copy",
+            !SaveSelfTest.Discard(SaveSelfTest.Capture(foreign)) && File.Exists(foreign));
+
+        string pruneRoot = h.NewTempDir();
+        string oldFolder = Path.Combine(pruneRoot, "20261101-010000-000");
+        string recentFolder = Path.Combine(pruneRoot, Guid.NewGuid().ToString("N"));
+        string otherFolder = Path.Combine(pruneRoot, "other");
+        string mixedFolder = Path.Combine(pruneRoot, Guid.NewGuid().ToString("N"));
+        string sourceFolder = Path.Combine(pruneRoot, "20261101-020000-000");
+        foreach (string folder in new[] { oldFolder, recentFolder, otherFolder, mixedFolder, sourceFolder })
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, SaveSelfTest.CopyFileName), "copy");
+        }
+        File.WriteAllText(Path.Combine(oldFolder, "save-self-test.hwpx"), "converted");
+        File.WriteAllText(Path.Combine(mixedFolder, "notes.txt"), "keep");
+        DateTime now = DateTime.UtcNow;
+        foreach (string folder in new[] { oldFolder, otherFolder, mixedFolder, sourceFolder })
+        {
+            foreach (string file in Directory.GetFiles(folder)) File.SetLastWriteTimeUtc(file, now.AddDays(-15));
+            Directory.SetLastWriteTimeUtc(folder, now.AddDays(-15));
+        }
+        File.SetLastWriteTimeUtc(Path.Combine(recentFolder, SaveSelfTest.CopyFileName), now.AddDays(-1));
+        Directory.SetLastWriteTimeUtc(recentFolder, now.AddDays(-1));
+        h.Check("self-test: pruning keeps recent runs, foreign files, and the folder of the selected source",
+            SaveSelfTest.Prune(pruneRoot, SaveSelfTest.Retention, now, sourceFolder) == 1 &&
+            !Directory.Exists(oldFolder) && Directory.Exists(recentFolder) && Directory.Exists(otherFolder) &&
+            File.Exists(Path.Combine(mixedFolder, "notes.txt")) && File.Exists(Path.Combine(sourceFolder, SaveSelfTest.CopyFileName)));
+
+        string addedFile = Path.Combine(Path.GetDirectoryName(zipped.CopyPath)!, "notes.txt");
+        File.WriteAllText(addedFile, "keep");
+        h.Check("self-test: immediate cleanup keeps a run folder containing user files",
+            !SaveSelfTest.Discard(zipped) && File.Exists(addedFile) && File.Exists(zipped.CopyPath));
     }
 
     private static async Task RunTransparentTests(TestHarness h)
@@ -602,10 +692,11 @@ internal static class UpdateResilienceTests
             !TransparentRunner.CanTryThisBuild(unhooked with { Reason = "target-not-found" }) &&
             !TransparentRunner.CanTryThisBuild(hooked));
 
+        int acknowledgements = 0;
         TransparentOperations Ops(Func<LaunchPlan, LaunchPlan> approve, Action<LaunchPlan> launched,
-            Func<RejitStatus>? rejit = null, string? previous = null) =>
+            Func<RejitStatus>? rejit = null, string? previous = null, LaunchPlan? resolved = null) =>
             new TransparentOperations(
-                ResolveLaunchAsync: _ => Task.FromResult(new TransparentLaunchResolution(unhooked, true, false, [])),
+                ResolveLaunchAsync: _ => Task.FromResult(new TransparentLaunchResolution(resolved ?? unhooked, true, false, [])),
                 ReadSettledStateAsync: (_, _) => Task.FromResult(RunningHangulState.None),
                 ReadFinalStateAsync: (_, _) => Task.FromResult(RunningHangulState.None),
                 WaitRejitAsync: (_, _, _, _) => Task.FromResult(rejit?.Invoke() ?? RejitStatus.RequestAccepted),
@@ -626,6 +717,7 @@ internal static class UpdateResilienceTests
             {
                 ApproveBuild = approve,
                 ObserveBuild = _ => previous,
+                AcknowledgeBuildChange = _ => acknowledgements++,
             };
 
         string? shownDetail = null;
@@ -642,9 +734,19 @@ internal static class UpdateResilienceTests
             Ops(plan => { approvals++; return hooked; }, plan => started = plan, previous: "한글 2024 13.0.0.4288"));
         h.Check("transparent: 'try this build' approves once and opens with the hooked plan",
             tried.ExitCode == 0 && offered && approvals == 1 && started is { Hooked: true });
-        h.Check("transparent: the normal-mode dialog leads with the build change",
+        h.Check("transparent: the normal-mode dialog leads with the build change and marks it as seen",
             shownDetail is not null && shownDetail.StartsWith("한글이 업데이트됐습니다", StringComparison.Ordinal) &&
-            shownDetail.Contains("13.0.0.4288"));
+            shownDetail.Contains("13.0.0.4288") && acknowledgements == 1);
+
+        // 새 빌드가 그대로 후킹되면 확인 창이 뜨지 않는다. 안내는 다음에 런처 창을 열 때 보이도록 남겨 둔다.
+        acknowledgements = 0;
+        bool asked = false;
+        started = null;
+        TransparentResult silent = await TransparentRunner.RunAsync([], Path.GetTempPath(),
+            new Interaction((_, _) => { asked = true; return NormalModeChoice.Cancel; }),
+            Ops(plan => plan, plan => started = plan, previous: "한글 2024 13.0.0.4288", resolved: hooked));
+        h.Check("transparent: a build change opened without a dialog stays pending for the launcher window",
+            silent.ExitCode == 0 && !asked && started is { Hooked: true } && acknowledgements == 0);
 
         started = null;
         TransparentResult stillUnhooked = await TransparentRunner.RunAsync([], Path.GetTempPath(), tryIt,

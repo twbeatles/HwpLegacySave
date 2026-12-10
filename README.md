@@ -68,7 +68,7 @@
 - **64비트 Windows 10/11.** 런처(`HwpSaveHook.exe`)는 x64 전용이라 32비트 Windows에서는 실행되지 않습니다.
 - **.NET Framework 4.8.** Windows 10(1903 이후)과 Windows 11에는 기본으로 들어 있습니다.
 - **한컴오피스 한글.** HWP 저장 고정은 x86 .NET 기반 `Hwp.exe`(한글 2018·2022·2024 등)에만 적용됩니다. 아래 [버전별 검증 현황](#-한글-버전별-검증-현황)을 참고하세요.
-- 배포 ZIP을 푼 폴더 구성(`HwpSaveHook.exe`, `HwpSaveHook.exe.config`, `profiler\HwpSaveHookProfiler.dll`)을 그대로 유지해야 합니다.
+- 배포 ZIP을 푼 폴더 구성(`HwpSaveHook.exe`, `HwpSaveHook.exe.config`, `profiler\HwpSaveHookProfiler.dll`, `profiler\x64\HwpSaveHookProfiler.dll`)을 그대로 유지해야 합니다. `profiler\x64`는 64비트 한글의 실험 적용에 쓰입니다.
 
 ---
 
@@ -111,6 +111,8 @@
 
 > [!TIP]
 > 한컴 업데이트로 검증 목록에 없는 `compatible` 판정 빌드가 되면, 런처의 **[이 빌드에 실험 적용]**(또는 문서 더블클릭 확인 창의 **[예]**)으로 그 빌드에만 HWP 저장 고정을 시도할 수 있습니다. 처음 한 번은 **[저장 자가 진단…]**으로 실제로 HWP로 저장되는지 확인하세요. 실기 검증을 마친 빌드는 서명된 온라인 검증 목록으로 런처 업데이트 없이 추가될 수 있습니다. 적용 뒤에도 한글이 다른 경로로 HWPX 변환을 하면 한글 안과 런처에서 경고합니다. 자세한 내용은 [버전별 호환성](docs/VERSION-COMPATIBILITY.md#한컴-업데이트-대응)을 참고하세요.
+>
+> 자가 진단을 시작하기 전에 한글을 모두 닫으세요. 고른 문서의 사본을 편집하고 저장하면 런처가 결과를 판정합니다. 통과한 사본은 바로 정리하고, 확인이 필요한 산출물은 14일 뒤 다음 진단 때 정리합니다.
 
 ### 런처 화면 판정 안내
 

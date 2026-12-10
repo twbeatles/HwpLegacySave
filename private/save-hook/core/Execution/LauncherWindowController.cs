@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using HwpSaveHook.Launcher.Discovery;
 using HwpSaveHook.Launcher.Inspection;
 using HwpSaveHook.Launcher.Platform;
@@ -166,6 +167,13 @@ internal static class LauncherWindowController
         : $"지난 {alerts[0].WrittenAt:M월 d일 HH:mm}에 HWP 저장 고정을 적용한 한글이 문서를 HWPX로 바꿔 저장한 것이 감지됐습니다" +
           (alerts.Count > 1 ? $"(최근 {alerts.Count}건)" : "") + ". " +
           "한컴 업데이트로 저장 방식이 바뀌었을 수 있습니다. 해당 문서 폴더의 .hwpx 파일을 확인하고 [저장 자가 진단…]으로 다시 확인해 주세요.";
+
+    /// <summary>
+    /// 활동 상태 문구를 줄 단위로 잇는다. 빈 항목은 건너뛴다. 시작할 때 빌드 변경 안내가
+    /// 뒤이은 상태 문구(실행 중 한글·업데이트 결과·변환 경고)에 덮여 사라지지 않게 함께 보여 준다.
+    /// </summary>
+    public static string JoinStatus(params string?[] parts) =>
+        string.Join("\n", parts.Where(part => !string.IsNullOrWhiteSpace(part)));
 
     /// <summary>한컴 업데이트로 한글 빌드가 바뀌었을 때의 안내.</summary>
     public static string DescribeBuildChange(string previous, LaunchPlan plan) =>
