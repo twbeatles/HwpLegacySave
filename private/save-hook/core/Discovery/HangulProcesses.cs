@@ -135,7 +135,8 @@ public static class HangulProcesses
                         ?? SaveHookLauncher.DefaultTargetToken;
                     RejitStatus status = RejitLog.ReadRunning(instance, token);
                     if (status == RejitStatus.NotObserved && IsProcessExited(instance)) continue;
-                    if (status == RejitStatus.Failed) instanceUnhooked = true;
+                    // 전환이 감지된 창은 고정이 우회된 것이므로 고정 없는 창과 똑같이 다룬다.
+                    if (status is RejitStatus.Failed or RejitStatus.ConversionObserved) instanceUnhooked = true;
                     else if (status == RejitStatus.RequestAccepted) instancePending = true;
                     else if (status != RejitStatus.Applied) instanceUnknown = true;
                 }

@@ -110,14 +110,14 @@
 | **한글 2024 기관용**<br>`13.0.0.4288` (2026-11 업데이트) | x86 `.NET` · `HwpEditorFrame::ConvertToHwpxPath` (`0x0600008D`) | ✅ **검증됨 (`verified`, v1.4.7+)**<br>기존 HWP 편집 저장 HWP 유지, OFF 대조군 HWPX 전환, 기존 HWPX 유지 (새 문서·복합 서식은 미시험) | ✅ **검증됨**<br>(3초, 본문 일치) | 실기 검증<br>(`2026-12-04`) |
 
 > [!TIP]
-> 검증 목록에 없는 `compatible` 판정 빌드(예: 미등록 마이너 빌드)를 사용하려면 **검증되지 않은 한글 버전에도 시도** 스위치를 켜고 저장 결과를 확인하세요. 자세한 분석과 로그 기록은 [버전별 호환성](docs/VERSION-COMPATIBILITY.md)을 참고하세요.
+> 한컴 업데이트로 검증 목록에 없는 `compatible` 판정 빌드가 되면, 런처의 **[이 빌드에 실험 적용]**(또는 문서 더블클릭 확인 창의 **[예]**)으로 그 빌드에만 HWP 저장 고정을 시도할 수 있습니다. 처음 한 번은 **[저장 자가 진단…]**으로 실제로 HWP로 저장되는지 확인하세요. 실기 검증을 마친 빌드는 서명된 온라인 검증 목록으로 런처 업데이트 없이 추가될 수 있습니다. 적용 뒤에도 한글이 다른 경로로 HWPX 변환을 하면 한글 안과 런처에서 경고합니다. 자세한 내용은 [버전별 호환성](docs/VERSION-COMPATIBILITY.md#한컴-업데이트-대응)을 참고하세요.
 
 ### 런처 화면 판정 안내
 
 | 화면 안내 | 의미 |
 |---|---|
 | 검증된 빌드 · HWP 저장 고정 가능 | 검증 카탈로그(`verified`)와 일치해 별도 설정 없이 적용됩니다. |
-| 검증 목록에 없는 빌드입니다. 같은 방식이 통하는 구조라 … 켜면 적용할 수 있습니다 | x86 CLR, 대상 메서드 및 IL 지문이 일치합니다. **고급 설정 > 검증되지 않은 한글 버전에도 시도**를 켜면 실험 모드(`compatible`)로 적용합니다. |
+| 검증 목록에 없는 빌드입니다. 같은 방식이 통하는 구조라 … 켜면 적용할 수 있습니다 | x86 CLR, 대상 메서드 및 IL 지문이 일치합니다. **[이 빌드에 실험 적용]**을 누르거나 **고급 설정 > 검증되지 않은 한글 버전에도 시도**를 켜면 실험 모드(`compatible`)로 적용합니다. |
 | .NET 기반이 아닌 Hwp.exe라 … 적용할 수 없습니다 | 네이티브 실행 파일이어서 지원할 수 없습니다. **[고정 없이 열기]**로 열 수 있습니다. |
 | 이 빌드는 HWPX로 강제 저장하지 않아 고정이 필요 없습니다 | 교육·공공기관용 HWPX 강제 전환 코드가 없는 빌드입니다. 한글의 [도구] → [환경 설정] → [파일] 설정을 따릅니다. |
 | 저장 형식을 바꾸는 코드를 찾지 못해 … 적용할 수 없습니다 | 대상 메서드는 없지만 HWPX 전환 코드 흔적이 남아 있거나 판별할 수 없어 적용하지 않습니다. |
@@ -223,11 +223,11 @@ HwpLegacySave/
 │   │   ├── Discovery/  # 설치 탐색(HwpInstallations), 실행 중 프로세스 감시(HangulProcesses)
 │   │   ├── Execution/  # 실행 계획(SaveHookLauncher), 투명 실행(TransparentRunner), 창 상태(LauncherWindowController), 내보내기(HwpxExport), ReJIT 상태(RejitStatus)
 │   │   ├── Platform/   # 바로가기·연동(WindowsIntegration), 설정(SaveHookSettings)
-│   │   └── Update/     # 업데이트 설치·매니페스트·트랜잭션(UpdateInstaller/Manifest/Transaction)
+│   │   └── Update/     # 업데이트 설치·매니페스트·트랜잭션(UpdateInstaller/Manifest/Transaction), 서명된 검증 빌드 목록(SignedBuildCatalog)
 │   ├── launcher/     # 자동화 및 개발 검증용 CLI 도구(LauncherCli·InstallDiagnostics·ExportCommand·UpdateCommands)
 │   ├── launcher.tests/ # 영역별 자체 테스트 스위트(GatePlan·Discovery·TransparentRunner·UpdateTransaction·AuditHardening 등)
-│   └── profiler/     # 실행 중 저장 동작을 바꾸는 x86 프로파일러 모듈 (DLL)
+│   └── profiler/     # 실행 중 저장 동작을 바꾸는 프로파일러 모듈 (x86 DLL, 64비트 대비 x64 DLL)
 ├── tools/            # 저장된 파일(HWP/HWPX) 형식 후보 판정 유틸리티(내용 검증 아님)
-├── updates/          # 서명된 업데이트 매니페스트(latest.json, 릴리스 워크플로가 갱신)
+├── updates/          # 서명된 업데이트 매니페스트(latest.json)와 검증 빌드 목록(verified-builds.txt → .json)
 └── docs/             # 빌드 가이드 및 상세 설계 문서
 ```

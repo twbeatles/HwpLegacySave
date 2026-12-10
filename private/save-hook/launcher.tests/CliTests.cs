@@ -198,6 +198,26 @@ internal static class CliTests
                     "--url", "https://example.invalid/a.zip", "--out", manifest + ".2",
                     "--private-key-env", keyEnv);
                 h.Check("update-sign: missing key is rejected", missingKey.Code == 2);
+
+                // 서명된 검증 빌드 목록: 같은 키 형식으로 서명하고, CLI 검증은 제품 공개키를 쓴다.
+                string buildSource = Path.Combine(keyDir, "verified-builds.txt");
+                File.WriteAllText(buildSource, "# test\n" + new string('A', 64) +
+                    "|e2943e61-628f-44f5-ba85-699e36a2a293|0x0600008D|한글 테스트|13.0.0.9999\n");
+                string buildCatalog = Path.Combine(keyDir, "verified-builds.json");
+                var buildsSigned = await RunCliEnv(key, "builds-sign", "--source", buildSource, "--out", buildCatalog,
+                    "--private-key-env", keyEnv, "--expires-in-days", "30");
+                h.Check("builds-sign: signs the verified build list with the keygen key",
+                    buildsSigned.Code == 0 &&
+                    SignedBuildCatalog.Verify(File.ReadAllText(buildCatalog), keygen.Output.Trim()).Builds.Count == 1);
+                var buildsProductKey = await RunCli("builds-verify", "--catalog", buildCatalog);
+                h.Check("builds-verify: the CLI uses the embedded product key", buildsProductKey.Code == 2);
+                File.WriteAllText(buildSource, "not|a|valid|entry\n");
+                var badSource = await RunCliEnv(key, "builds-sign", "--source", buildSource, "--out", buildCatalog + ".2",
+                    "--private-key-env", keyEnv);
+                h.Check("builds-sign: a malformed source is refused without output",
+                    badSource.Code == 2 && !File.Exists(buildCatalog + ".2"));
+                var buildsUnknown = await RunCli("builds-verify", "--manifest", buildCatalog);
+                h.Check("builds-verify: unknown options are refused", buildsUnknown.Code == 2);
                 var httpUrl = await RunCliEnv(key, "update-sign", "--version", "9.0.0", "--artifact", artifact,
                     "--url", "http://example.invalid/a.zip", "--out", manifest + ".3",
                     "--private-key-env", keyEnv);
@@ -252,6 +272,29 @@ internal static class CliTests
                     status.Output.Contains("\"shortcut\"") && status.Output.Contains("\"launcherExists\": true"));
                 var statusBadOption = await RunCliEnv(settingsEnv, "status", "--hwp", "x");
                 h.Check("CLI status: unknown option is rejected", statusBadOption.Code == 2);
+
+                // 빌드별 승인(GUI [이 빌드에 실험 적용])도 같은 설정 파일을 쓴다.
+                string approvedSha = new('d', 64);
+                var approve = await RunCliEnv(settingsEnv, "approve-build", approvedSha);
+                var approvedStatus = await RunCliEnv(settingsEnv, "status", "--launcher", fakeLauncher);
+                h.Check("CLI approve-build: stores the hash the GUI reads and status lists it",
+                    approve.Code == 0 && approve.Output.Contains("\"status\": \"approved\"") &&
+                    SaveHookSettings.IsBuildApproved(approvedSha, settingsDir) &&
+                    approvedStatus.Output.Contains(approvedSha.ToUpperInvariant()));
+                string hashed = Path.Combine(settingsDir, "Hwp.exe");
+                File.WriteAllBytes(hashed, [1, 2, 3]);
+                var approveByPath = await RunCliEnv(settingsEnv, "approve-build", "--hwp", hashed);
+                h.Check("CLI approve-build: --hwp approves the file's SHA-256",
+                    approveByPath.Code == 0 && SaveHookSettings.IsBuildApproved(SaveHookLauncher.TryHashFile(hashed), settingsDir));
+                var revoke = await RunCliEnv(settingsEnv, "revoke-build", approvedSha);
+                var revokeAgain = await RunCliEnv(settingsEnv, "revoke-build", approvedSha);
+                h.Check("CLI revoke-build: removes the approval and reports a second revoke as not approved",
+                    revoke.Code == 0 && revoke.Output.Contains("\"revoked\"") && revokeAgain.Output.Contains("\"not-approved\"") &&
+                    !SaveHookSettings.IsBuildApproved(approvedSha, settingsDir));
+                var badApprove = await RunCliEnv(settingsEnv, "approve-build", "xyz");
+                h.Check("CLI approve-build: a non-hash argument is a usage error", badApprove.Code == 2);
+                var selfTestUsage = await RunCliEnv(settingsEnv, "self-test", "--hwp", hashed);
+                h.Check("CLI self-test: --file is required", selfTestUsage.Code == 2);
 
                 string notHangul = Path.Combine(settingsDir, "plain.hwp");
                 File.WriteAllText(notHangul, "not a Hangul document");

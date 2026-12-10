@@ -19,7 +19,7 @@ $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
 $native = Join-Path $saveHook 'profiler/build.ps1'
 $windowsPowerShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 & $windowsPowerShell -NoProfile -File $native
-if ($LASTEXITCODE -ne 0) { throw "The x86 profiler build failed ($LASTEXITCODE)." }
+if ($LASTEXITCODE -ne 0) { throw "The profiler build failed ($LASTEXITCODE)." }
 
 $gui = Join-Path $saveHook 'gui/HwpSaveHook.Gui.csproj'
 & $dotnet publish $gui -c Release -p:DebugType=None -o $output @restoreArgs
@@ -37,6 +37,12 @@ Copy-Item -LiteralPath (Join-Path $saveHook 'profiler/bin/HwpSaveHookProfiler.dl
 $probe = Join-Path $saveHook 'profiler/tools/build-and-probe.ps1'
 & $windowsPowerShell -NoProfile -File $probe -ProfilerPath (Join-Path $nativeOutput 'HwpSaveHookProfiler.dll')
 if ($LASTEXITCODE -ne 0) { throw "The packaged x86 profiler probe failed ($LASTEXITCODE)." }
+# The x64 profiler is used only for a 64-bit managed Hwp.exe that the user opted in to.
+$nativeOutput64 = Join-Path $nativeOutput 'x64'
+New-Item -ItemType Directory -Force -Path $nativeOutput64 | Out-Null
+Copy-Item -LiteralPath (Join-Path $saveHook 'profiler/bin/x64/HwpSaveHookProfiler.dll') -Destination $nativeOutput64
+& $windowsPowerShell -NoProfile -File $probe -Architecture x64 -ProfilerPath (Join-Path $nativeOutput64 'HwpSaveHookProfiler.dll')
+if ($LASTEXITCODE -ne 0) { throw "The packaged x64 profiler probe failed ($LASTEXITCODE)." }
 
 foreach ($notice in 'LICENSE', 'THIRD-PARTY-NOTICES.md') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $notice) -Destination $output

@@ -208,10 +208,9 @@ public partial class MainWindow
             });
         }
 
+        // 빌드별 승인과 서명된 온라인 검증 목록(캐시)까지 반영한 계획. 더블클릭(TransparentRunner)과 같은 판정이다.
         private LaunchPlan CreatePlan(string path, bool forceNormal = false) =>
-            SaveHookLauncher.CreatePlan(path, SaveHookLauncher.DefaultProfilerPath, SaveHookLauncher.ProfilerClsid,
-                ClrKind.NetFramework, SaveHookLauncher.DefaultExpectedSha256, forceRunWithoutHook: forceNormal,
-                allowCompatible: _allowCompatible);
+            SaveHookLauncher.CreateUserPlan(path, forceRunWithoutHook: forceNormal, allowCompatible: _allowCompatible);
 
         private async Task ObserveCompilation(Process process, string log, CancellationTokenSource observation, int targetToken)
         {
@@ -220,6 +219,14 @@ public partial class MainWindow
                 RejitStatus status = await RejitLog.WaitAsync(process, log, waitForCompilation: true, timeout: null,
                     cancellationToken: observation.Token, targetToken: targetToken);
                 if (_observation == observation && !observation.IsCancellationRequested) ShowRejitStatus(status, log);
+                // 적용된 뒤에도 한글이 끝날 때까지 HWPX 전환(한컴 업데이트로 생긴 다른 저장 경로)을 지켜본다.
+                if (status == RejitStatus.Applied &&
+                    await RejitLog.WaitForConversionAsync(process, log, targetToken, observation.Token) &&
+                    _observation == observation && !observation.IsCancellationRequested)
+                {
+                    ShowRejitStatus(RejitStatus.ConversionObserved, log);
+                    ActivityStatus.Text = LauncherWindowController.ConversionObservedMessage;
+                }
             }
             catch (OperationCanceledException) when (observation.IsCancellationRequested) { }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)

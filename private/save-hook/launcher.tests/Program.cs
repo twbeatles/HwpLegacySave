@@ -75,6 +75,7 @@ await MaintenanceTests.RunAsync(h);
 await FileInspectionTests.RunAsync(h);
 await ConcurrencyTests.RunSerializationAsync(h);
 await BuildInspectionTests.RunAsync(h);
+await UpdateResilienceTests.RunAsync(h);
 await UpdateManifestTests.RunAsync(h);
 await UpdateTransactionTests.RunAsync(h);
 await RegressionTests.RunAsync(h);

@@ -15,8 +15,16 @@ public enum RejitStatus
     RequestAccepted,
     Applied,
     Failed,
-    ProcessExited
+    ProcessExited,
+    /// <summary>
+    /// 후킹했는데도 한글이 HWPX 전환 안내(ShowHwpxConvertedMessage)를 실행했다.
+    /// 한컴 업데이트로 다른 전환 경로가 생긴 경우이며, 저장 고정이 우회된 것으로 본다.
+    /// </summary>
+    ConversionObserved,
 }
+
+/// <summary>후킹한 한글에서 HWPX 전환이 감지된 기록(실행 로그 한 줄).</summary>
+public sealed record ConversionAlert(DateTime WrittenAt, int ProcessId, string LogPath);
 
 public static class RejitLog
 {
@@ -139,6 +147,68 @@ public static class RejitLog
         return lines;
     }
 
+    /// <summary>프로파일러가 HWPX 전환을 감지했을 때 쓰는 ReJITState 값. profiler/HwpSaveHookProfiler.cpp와 같아야 한다.</summary>
+    internal const string ConversionObservedState = "conversion-observed";
+
+    /// <summary>
+    /// 로그 폴더에서 <paramref name="sinceUtc"/> 이후에 기록된 HWPX 전환 감지를 찾는다.
+    /// 문서 더블클릭으로 연 한글은 런처가 먼저 끝나므로, 다음에 런처를 열 때 알리는 데 쓴다.
+    /// </summary>
+    public static IReadOnlyList<ConversionAlert> FindConversionAlerts(DateTime sinceUtc, string? folder = null)
+    {
+        var alerts = new List<ConversionAlert>();
+        try
+        {
+            var directory = new DirectoryInfo(folder ?? Folder);
+            if (!directory.Exists) return alerts;
+            foreach (FileInfo file in directory.EnumerateFiles("hwp-*.log"))
+            {
+                if (file.LastWriteTimeUtc < sinceUtc) continue;
+                List<string> lines;
+                try { lines = ReadLines(file.FullName); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
+                foreach (string line in lines)
+                {
+                    if (!line.EndsWith(" state=" + ConversionObservedState, StringComparison.Ordinal)) continue;
+                    int open = line.IndexOf(" [pid ", StringComparison.Ordinal);
+                    int close = open < 0 ? -1 : line.IndexOf(']', open);
+                    if (close < 0 || line.Length <= 23 ||
+                        !int.TryParse(line.Substring(open + 6, close - open - 6), NumberStyles.None, CultureInfo.InvariantCulture, out int pid) ||
+                        !DateTime.TryParseExact(line.Substring(0, 23), "yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture,
+                            DateTimeStyles.AssumeLocal, out DateTime written)) continue;
+                    if (written.ToUniversalTime() <= sinceUtc) continue;
+                    alerts.Add(new ConversionAlert(written, pid, file.FullName));
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        alerts.Sort((left, right) => right.WrittenAt.CompareTo(left.WrittenAt));
+        return alerts;
+    }
+
+    /// <summary>
+    /// 적용이 확인된 뒤에도 한글이 끝날 때까지 로그를 보며 HWPX 전환 감지를 기다린다.
+    /// 감지하면 true, 한글이 끝나면 false.
+    /// </summary>
+    public static async Task<bool> WaitForConversionAsync(Process process, string log, int targetToken,
+        CancellationToken cancellationToken = default, TimeSpan? pollInterval = null)
+    {
+        int processId = process.Id;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            bool exited = process.HasExited;
+            RejitStatus status = await Task.Run(() =>
+            {
+                try { return ReadStatus(ReadLines(log), processId, targetToken); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return RejitStatus.NotObserved; }
+            }, cancellationToken).ConfigureAwait(false);
+            if (status == RejitStatus.ConversionObserved) return true;
+            if (exited) return false;
+            await Task.Delay(pollInterval ?? TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     internal static RejitStatus ReadStatus(IEnumerable<string> lines, int processId,
         int targetToken = SaveHookLauncher.DefaultTargetToken)
     {
@@ -153,6 +223,8 @@ public static class RejitLog
 
             switch (line.Substring(offset + marker.Length))
             {
+                case ConversionObservedState:
+                    return RejitStatus.ConversionObserved;
                 case "failed":
                     return RejitStatus.Failed;
                 case "request-accepted" when status == RejitStatus.NotObserved:
@@ -220,6 +292,7 @@ public static class RejitLog
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return RejitStatus.NotObserved; }
             }, cancellationToken).ConfigureAwait(false);
 
+            if (status == RejitStatus.ConversionObserved) return status;
             if (process.HasExited) return RejitStatus.ProcessExited;
             if (status is RejitStatus.Applied or RejitStatus.Failed) return status;
             if (!waitForCompilation && status == RejitStatus.RequestAccepted) return status;

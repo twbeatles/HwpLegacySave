@@ -93,12 +93,13 @@ DoSaveDocument
 
 ## 다른 버전에 적용하기 위한 조건
 
-1. `Hwp.exe`에 CLR 헤더가 있다(.NET 어셈블리).
-2. x86 전용(`32BITREQUIRED`)이다. 프로파일러 DLL이 x86입니다.
-3. `Hwp.HwpFrame` 또는 `Hwp.HwpEditorFrame`(2024 `13.0.0.4288`) 중 정확히 한 곳에 `instance bool ConvertToHwpxPath(string&, string&)`가 있다. 두 곳에 모두 있으면 어느 쪽이 저장 경로인지 정할 수 없어 적용하지 않는다.
+1. `Hwp.exe`에 CLR 헤더가 있다(.NET 어셈블리). `Hwp.exe`가 네이티브 실행 파일이고 옆에 `Hwp.runtimeconfig.json`과 `Hwp.dll`이 있으면(.NET apphost) `Hwp.dll`을 분석하지만, 적용하지는 않고 `managed-apphost-unsupported`로 알린다.
+2. x86 전용(`32BITREQUIRED`)이다. 64비트 .NET 빌드는 배포 폴더의 `profiler\x64\HwpSaveHookProfiler.dll`이 있을 때 실험 적용(빌드별 승인 또는 고급 설정 스위치)으로만 시도한다.
+3. `Hwp.HwpFrame` 또는 `Hwp.HwpEditorFrame`(2024 `13.0.0.4288`) 중 정확히 한 곳에 `instance bool ConvertToHwpxPath(string&, string&)`가 있다. 두 타입 어디에도 없으면 `Hwp` 네임스페이스의 모든 최상위 타입에서 찾는다(`targetFoundByScan`). 어느 경우든 두 곳 이상에서 찾으면 저장 경로를 정할 수 없어 적용하지 않는다.
 4. 그 메서드가 위와 같은 의미다(에디션 조건에서만 경로를 HWPX로 바꾼다).
+5. `GetUniqueHwpxPath`를 부르는 메서드가 대상 메서드 하나뿐이고, 변환 안내 `ShowHwpxConvertedMessage`를 부르는 메서드는 모두 대상 메서드도 부른다. 다른 메서드가 HWPX 경로를 만들거나, 대상을 거치지 않고 변환 안내를 띄우면 대상만 막아서는 HWPX 저장을 막지 못하므로 `additional-conversion-path`로 적용하지 않는다(`inspect`의 `additionalConversionCallers`).
 
-1~3번은 런처가 자동으로 확인합니다. 4번은 **IL 지문**으로 정적으로 좁힙니다. 메서드 본문의 호출 대상에 에디션 판정(`IsGovernmentProduct` 또는 `IsEducationProduct`)과 `GetUniqueHwpxPath`가 모두 있어야 합니다. 없으면 `target-semantics-differ`로 적용하지 않습니다. IL 지문이 맞아도 저장 결과는 실기 시험으로 확인해야 합니다.
+1~3번과 5번은 런처가 자동으로 확인합니다. 4번은 **IL 지문**으로 정적으로 좁힙니다. 메서드 본문의 호출 대상에 에디션 판정(`IsGovernmentProduct` 또는 `IsEducationProduct`)과 `GetUniqueHwpxPath`가 모두 있어야 합니다. 없으면 `target-semantics-differ`로 적용하지 않습니다. IL 지문이 맞아도 저장 결과는 실기 시험으로 확인해야 합니다. 검증한 세 빌드 중 실설치본으로 확인한 2024 `13.0.0.4288`은 5번 조건을 만족합니다(다른 호출자 없음).
 
 ### 버전별 검증 범위
 
@@ -113,7 +114,7 @@ DoSaveDocument
 
 2026년 11월 29일에 2022 교육기관용의 실제 편집 저장을 다시 비교했습니다. ON에서는 편집 내용이 기존 HWP 5 파일에 기록됐고 같은 실행의 로그에서 ReJIT 적용과 컴파일 성공이 확인됐습니다. OFF에서는 원래 HWP의 SHA-256이 유지됐고 별도 HWPX가 만들어졌습니다. ON에서 기존 HWPX를 편집해 저장했을 때는 HWPX 형식이 유지됐습니다. 시험 전후 `Hwp.exe`의 SHA-256도 같았습니다. 한글 두 문단과 굵은 글씨가 포함된 HWPX는 내보낸 HWP와 각각 다시 열어 본문과 굵은 서식이 유지되는 것을 확인했습니다.
 
-한컴 업데이트로 `Hwp.exe`의 SHA-256이 바뀌면 런처가 새 바이너리의 구조를 다시 검사합니다. 실험 모드는 위 네 조건을 충족한 빌드에서 시도할 수 있습니다. 업데이트 뒤에는 `inspect`로 다시 확인하세요.
+한컴 업데이트로 `Hwp.exe`의 SHA-256이 바뀌면 런처가 새 바이너리의 구조를 다시 검사합니다. 실험 모드는 위 다섯 조건을 충족한 빌드에서 시도할 수 있습니다. 업데이트 뒤에는 `inspect`로 다시 확인하세요.
 
 ## 한글 2024 13.0.0.711 실설치본 확인
 
@@ -161,6 +162,22 @@ DoSaveDocument
 | ON(verified 모드, 카탈로그 추가 후) | `build-hash-match`, 로그 `mode=verified`, `ModuleLoadFinished: verified target module`, `request-accepted` |
 | 오토메이션 내보내기 | `HWPFrame.HwpObject`가 `13.0.0.4288`을 가리킴. `export-hwp` 3초, 다시 열어 두 문단 본문 일치 |
 
+### 정적 분석으로 확인한 변환 조건과 저장 경로
+
+2026년 12월 10일에 REA(`rea-agents` 7.0.0, `inspect-managed-members`)로 이 빌드의 `Hwp.HwpEditorFrame`·`HwpFrame`·`HwpFrameEngine`·`HwpFrameUtil`과 `HwpEditorFrame`의 중첩 클래스 2개, `HncOfficeModule.dll`의 `HncCertificationProxy`를 IL 단위로 읽었습니다. 실행하지 않은 정적 분석입니다. 어셈블리 전체의 메서드 분석은 분석 도구의 용량 제한으로 하지 못했고, 변환 관련 이름은 `Bin` 폴더의 파일을 바이트 검색해 `Hwp.exe`에만 있음을 확인했습니다.
+
+- **변환 조건.** `ConvertToHwpxPath`는 다음을 모두 만족할 때만 경로를 `.hwpx`로, 형식을 `HWPX`로 바꾸고 true를 돌려줍니다: 경로가 `.hwp`로 끝남(대소문자 무시), 형식이 `HWP30`이 아님, 가상 파일(VFS)이 아님, 로컬 파일(`Uri.IsFile`), 공공기관용 또는 교육기관용 에디션. 에디션 판정은 `HncOfficeModule.dll`을 거쳐 네이티브 코드에서 정해져 정적으로 읽을 수 없습니다.
+- **저장 경로.** `SaveExecute`·`SaveAsExecute`·`SaveAsDocument`·`SaveActiveDocument`는 모두 `DoSaveDocument`나 `DoSaveActiveDocument`를 거치고, 이 둘은 맨 앞에서 `ConvertToHwpxPath`를 항상 부릅니다. 그래서 정상적으로 저장하면 대상 메서드가 반드시 실행되고, 로그에 `compiled`가 남습니다. 저장 자가 진단은 이 기록이 없으면 통과로 보지 않습니다.
+- **false를 돌려줄 때.** 경로·형식은 참조 인자이므로 원래 값 그대로 `SaveDocument`에 넘어가 HWP로 저장됩니다.
+- **변환 안내.** `ShowHwpxConvertedMessage`는 `DoSaveDocument`(저장 성공 && 변환)와 `DoSaveActiveDocument`(변환 분기에서 저장 성공)에서만 불립니다. 사용자가 직접 HWPX로 저장하면 경로가 `.hwpx`라 `ConvertToHwpxPath`가 false를 돌려주므로 안내도, 프로파일러의 변환 감지도 일어나지 않습니다. 프로파일러는 인라이닝과 NGEN 이미지를 끄므로 안내 메서드의 JIT가 빠지지 않습니다.
+- **다른 호출자.** `ConvertToHwpxPath`·`GetUniqueHwpxPath`·`ShowHwpxConvertedMessage`는 모두 private이며, `GetUniqueHwpxPath`를 부르는 곳은 `ConvertToHwpxPath`뿐입니다. 중첩 클래스는 이 메서드들을 부르지 않습니다.
+
+- **다른 파일.** 설치 폴더(`HOffice130`)의 실행 파일·DLL 352개를 바이트 검색하면, 에디션 판정(`IsGovernmentProduct`·`IsEducationProduct`)이나 변환 안내를 참조하는 파일은 `Hwp.exe`·`HncOfficeModule.dll`·`HncOfficeEngine.dll`·`Hnc.Foundation.UI.dll` 넷뿐입니다.
+  - `HncOfficeEngine.dll`(네이티브)은 `HncOfficeUtil::HncCertification::IsGovernmentProduct`·`IsEducationProduct`를 내보내는 에디션 판정 구현이며, `hwpx` 문자열이 ASCII·UTF-16 모두 없습니다. 내보내기 표는 REA `inspect-native-exports`로 확인했습니다.
+  - `HncOfficeModule.dll`의 `HncCertificationProxy`는 그 네이티브 구현을 부르는 얇은 래퍼입니다.
+  - `Hnc.Foundation.UI.dll`은 `LauncherManager.GetDataFromOptionInfo`(시작 화면 옵션)에서 리플렉션으로 `IsGovernmentProduct`를 한 번 읽을 뿐 저장과 관계가 없습니다.
+  - 따라서 이 빌드에서 에디션에 따라 HWPX로 바꾸는 코드는 `ConvertToHwpxPath` 하나입니다. 다른 파일이 에디션 판정을 서수(ordinal)로만 가져오는 경우는 이 검색으로 찾을 수 없습니다.
+
 에디션 표기(교육기관용·공공기관용)는 바이너리에서 읽지 않았습니다. OFF에서 강제 전환이 일어났으므로 둘 중 하나이며, 카탈로그에는 "한글 2024 기관용"으로 적었습니다. 새 문서 첫 저장과 서식이 많은 문서의 저장은 아직 시험하지 않았습니다(`docs/MANUAL-VERIFICATION.md` §1).
 
 ## 한글 2018 10.0.0.14945 실설치본 검증
@@ -186,18 +203,33 @@ DoSaveDocument
 | 판정(`reason`) | 의미 | HWP 모드 |
 |---|---|---|
 | `build-hash-match` | SHA-256이 검증 목록과 일치 | 적용(verified) |
-| `compatible-needs-opt-in` | 검증 목록에 없는 빌드의 시그니처와 IL 지문 일치 | 사용자가 **검증되지 않은 한글 버전에도 시도**를 켜야 적용 |
-| `compatible-signature` | 위 설정을 켠 상태 | 적용(compatible, 실험) |
+| `catalog-hash-match` | SHA-256이 서명된 온라인 검증 목록과 일치하고, 파일에서 읽은 MVID·토큰·IL 지문도 목록과 같음 | 적용(compatible, 실험 동의 불필요) |
+| `compatible-needs-opt-in` | 검증 목록에 없는 빌드의 시그니처와 IL 지문 일치 | **[이 빌드에 실험 적용]**으로 이 빌드만 승인하거나, **검증되지 않은 한글 버전에도 시도**를 켜야 적용 |
+| `compatible-signature` | 위 승인 또는 설정을 켠 상태 | 적용(compatible, 실험) |
+| `additional-conversion-path` | 대상 메서드 말고도 `GetUniqueHwpxPath`를 부르는 메서드가 있거나, 대상 메서드를 부르지 않고 `ShowHwpxConvertedMessage`를 부르는 메서드가 있음 | 불가(승인·스위치로도 적용하지 않음) |
+| `managed-apphost-unsupported` | `Hwp.exe`가 .NET apphost(`Hwp.dll` 실행) | 불가(CoreCLR 프로파일링 미검증) |
+| `unsupported-architecture` | x86이 아닌 .NET 빌드인데 x64 프로파일러가 없거나 ARM64 등 | 불가 |
 | `native-build-unsupported` | `Hwp.exe`가 .NET이 아님 | 불가 |
 | `no-forced-hwpx` | x86 .NET이고 대상 메서드가 없으며, `Hwp.exe`와 같은 폴더의 `HncOfficeModule*.dll` 어디에도 HWPX 전환·에디션 판정 이름이 없음 | 필요 없음. HWP 저장 유지가 ON이어도 확인 없이 일반 실행 |
 | `target-not-found` | .NET이지만 대상 메서드가 없음. HWPX 전환 코드의 흔적이 있거나 에디션 모듈을 읽지 못해 판단할 수 없음 | 불가 |
 | `target-semantics-differ` | 이름·시그니처는 같지만 IL 지문(에디션 판정·HWPX 경로 생성)이 다름 | 불가 |
 
-프로파일러도 같은 판정을 한 번 더 합니다.
+프로파일러도 같은 판정을 한 번 더 합니다. 대상 메서드는 `TARGET_TYPE_NAMES`에서 먼저 찾고, 없으면 런처와 같은 규칙으로 `Hwp` 네임스페이스 전체에서 찾습니다(정확히 한 곳).
 - **verified:** MVID·토큰이 `profiler/Target.h`의 `VERIFIED_TARGETS` 한 행과 일치해야 합니다.
-- **compatible:** 이름·시그니처로 찾은 토큰이 런처가 넘긴 `HWP_SAVEHOOK_TARGET_TOKEN`과 같아야 합니다.
+- **compatible:** 이름·시그니처로 찾은 토큰이 런처가 넘긴 `HWP_SAVEHOOK_TARGET_TOKEN`과 같아야 하고, `HWP_SAVEHOOK_TARGET_MVID`가 있으면 모듈 MVID도 같아야 합니다(검사한 파일과 로드된 파일이 다르면 적용하지 않음).
 
 불일치하면 아무것도 바꾸지 않고 한글 기본 동작으로 실행됩니다.
+
+## 한컴 업데이트 대응
+
+한컴 자동 업데이트로 `Hwp.exe`가 바뀌어도 HWP 저장이 조용히 깨지지 않도록 다음을 둡니다.
+
+- **빌드 변경 안내.** 설치 경로마다 마지막으로 본 빌드(`%LOCALAPPDATA%\HwpSaveHook\seen-builds.txt`)를 기록합니다. 빌드가 바뀌면 런처 화면과, 고정을 적용할 수 없어 묻는 문서 더블클릭 확인 창에 "이전 빌드 → 새 빌드"를 알립니다.
+- **빌드별 실험 적용.** `compatible-needs-opt-in` 빌드는 런처의 **[이 빌드에 실험 적용]**이나 더블클릭 확인 창의 **[예]**로 그 빌드(SHA-256)에만 승인할 수 있습니다(`approved-builds.txt`, 최근 32개). 전역 스위치와 달리 한글이 다시 업데이트되면 새 빌드는 다시 묻습니다. CLI는 `approve-build`/`revoke-build`입니다.
+- **실행 중 변환 감지.** 프로파일러는 대상 메서드를 막은 뒤에도 `ShowHwpxConvertedMessage`(HWPX 변환 안내)가 처음 실행(JIT)되는지 지켜봅니다. 실행되면 다른 경로로 HWPX 변환이 일어난 것이므로 로그에 `state=conversion-observed`를 남기고 한글 안에 경고 창을 띄웁니다(`HWP_SAVEHOOK_ALERT=0`이면 창 없이 기록만). 런처는 실행 중이면 바로, 문서 더블클릭처럼 런처가 먼저 끝난 경우에는 다음에 런처를 열 때 알립니다. 변환 안내는 실제로 변환해 저장했을 때만 불리고, 사용자가 직접 HWPX로 저장할 때는 불리지 않습니다(위 13.0.0.4288 정적 분석). `GetUniqueHwpxPath`는 4288에서 대상 메서드 안에서만 불리므로 따로 감시하지 않고, 다른 곳에서 부르면 실행 전에 `additional-conversion-path`로 거릅니다.
+- **강제 변환 표지 보강.** 대상 메서드가 없을 때 강제 변환 흔적을 찾는 이름에 `ShowHwpxConvertedMessage`와 리소스 문자열 `IDS_HwpxConvertDoneMsg`를 더했고, ASCII와 UTF-16 모두 찾습니다. `HncCertificationProxy`는 2024 `13.0.0.711`에도 있어 표지로 쓰지 않습니다.
+- **저장 자가 진단.** 런처의 **[저장 자가 진단…]**(CLI `self-test --file DOC.hwp`)은 고른 `.hwp`의 복사본을 `%LOCALAPPDATA%\HwpSaveHook\self-test\` 아래에 만들어 HWP 저장 고정으로 엽니다. 사용자가 저장하고 한글을 닫으면 복사본이 HWP 형식인지, 새 `.hwpx`가 생기지 않았는지, 변환 감지 기록이 없는지로 판정합니다. 원본은 바뀌지 않습니다. 저장하는 동안 HWP 저장 고정이 실행된 기록(`compiled`)이 없으면 HWP로 저장됐더라도 통과가 아니라 `hook-not-reached`로 판정합니다. 확인된 저장 경로를 거치지 않았다는 신호이기 때문입니다. 강제 변환은 교육·공공기관용 에디션에서만 일어나므로, 결과 문구에 그 점을 함께 알립니다.
+- **서명된 온라인 검증 목록.** 런처 창을 열 때(새 버전 확인 뒤) `updates/verified-builds.json`을 받아 업데이트 매니페스트와 같은 공개키로 서명·만료(180일)를 확인하고, 캐시(`%LOCALAPPDATA%\HwpSaveHook\verified-builds.json`)보다 새로 발급된 것만 저장합니다. 목록에 있는 빌드는 런처를 다시 배포하지 않아도 실험 동의 없이 적용됩니다(`catalog-hash-match`). 이때도 파일에서 읽은 MVID·토큰·IL 지문이 목록과 같아야 하고, 프로파일러는 토큰·MVID를 확인하는 compatible 모드로 동작합니다. 받지 못하면 내장 목록만 씁니다.
 
 ## 새 빌드를 검증 목록에 추가하는 방법
 
@@ -210,9 +242,9 @@ DoSaveDocument
    `kind`가 `managed`이고 `x86`과 `targetSemanticsMatch`가 `true`이면 후보입니다. `native`이면 지원할 수 없습니다. 여러 버전이 설치돼 있으면 `list`로 전체 설치본과 자동 선택 결과를 봅니다.
 2. 일반 실행(OFF)으로 대조군을 먼저 확인합니다. [다른 이름으로 저장]에서 HWP를 골랐을 때 HWPX로 바뀌는지 봅니다. 바뀌지 않으면 그 빌드는 런처가 필요 없습니다.
 3. GUI에서 **검증되지 않은 한글 버전에도 시도**를 켜고 [검증 기록](superpowers/specs/2026-11-26-hwp-save-hook-rejit-handoff.md)의 시험을 반복합니다. 빈 문서, 서식 문서, 기존 HWP 편집 저장, 명시적 HWPX 저장, OFF 대조군입니다. `tools/inspect_format.py`로 결과 형식을 검사합니다.
-4. 통과하면 `inspect`의 `sha256`·`fileVersion`·`mvid`·`targetToken`을 같은 값으로 두 곳에 추가합니다.
-   - `private/save-hook/core/Execution/SaveHookLauncher.cs`의 `HwpBuildCatalog.Verified`
-   - `private/save-hook/profiler/Target.h`의 `VERIFIED_TARGETS`
+4. 통과하면 두 방법 중 하나로 등록합니다. `inspect` 출력의 `catalogEntry`에 붙여 넣을 줄이 있습니다(구조 판정을 통과한 빌드에만 나옵니다).
+   - **런처 배포 없이:** `catalogEntry.source`를 `updates/verified-builds.txt`에 한 줄로 넣고 main에 올립니다. `.github/workflows/publish-builds.yml`이 서명해 `updates/verified-builds.json`을 게시합니다.
+   - **다음 릴리스에 내장:** `catalogEntry.csharp`를 `private/save-hook/core/Execution/SaveHookLauncher.cs`의 `HwpBuildCatalog.Verified`에, `catalogEntry.targetH`를 `private/save-hook/profiler/Target.h`의 `VERIFIED_TARGETS`에 넣습니다. 두 곳이 어긋나면 테스트가 실패합니다.
 5. 검증 기록 문서에 시험 결과를 남깁니다.
 
 `inspect` 결과(JSON)를 이슈로 보내 주시면 목록 추가에 도움이 됩니다. 설치 경로(`hwp`)는 지우고 보내도 됩니다.

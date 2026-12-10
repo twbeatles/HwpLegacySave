@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using HwpSaveHook.Launcher.Discovery;
 using HwpSaveHook.Launcher.Inspection;
@@ -62,7 +63,7 @@ internal static class LauncherWindowController
             SaveHookLauncher.NoForcedHwpxReason =>
                 "켜짐 · 선택한 한글은 HWPX로 강제 저장하지 않아 고정이 필요 없습니다.",
             "compatible-needs-opt-in" =>
-                "켜짐 · 선택한 한글은 검증 목록에 없어 아직 적용되지 않습니다. [고급 설정]에서 실험 옵션을 켜면 적용할 수 있습니다.",
+                "켜짐 · 선택한 한글은 검증 목록에 없어 아직 적용되지 않습니다. [이 빌드에 실험 적용]을 누르거나 [고급 설정]에서 실험 옵션을 켜면 적용할 수 있습니다.",
             _ => "켜짐 · 하지만 선택한 한글에는 적용할 수 없습니다. 아래 '사용할 한글'에서 사유를 확인하세요.",
         };
     }
@@ -143,11 +144,37 @@ internal static class LauncherWindowController
         RejitStatus.Applied => "열린 한글에 HWP 저장 고정이 적용됐습니다.",
         RejitStatus.Failed => "HWP 저장 고정을 적용하지 못했습니다. [실행 로그 열기]와 [저장 파일 형식 확인]으로 확인해 주세요.",
         RejitStatus.ProcessExited => "한글이 HWP 저장 고정 적용을 확인하기 전에 종료됐습니다.",
+        RejitStatus.ConversionObserved => ConversionObservedMessage,
         _ => "HWP 저장 고정 적용을 아직 확인하지 못했습니다. 저장한 뒤 [저장 파일 형식 확인]으로 형식을 확인해 주세요.",
     };
 
+    /// <summary>후킹한 한글에서 HWPX 전환이 실제로 일어났을 때의 안내. GUI·더블클릭·CLI가 같은 문구를 쓴다.</summary>
+    public const string ConversionObservedMessage =
+        "HWP 저장 고정을 적용했는데도 한글이 문서를 HWPX로 바꿔 저장했습니다. 한컴 업데이트로 저장 방식이 바뀐 것으로 보입니다. " +
+        "같은 폴더에 생긴 .hwpx 파일을 확인하고, 이 한글 빌드에는 [HWPX → HWP 변환…]을 쓰세요. " +
+        "실험 적용을 켰다면 끄고, 이 빌드를 지원하는 런처 업데이트를 기다려 주세요.";
+
+    /// <summary>
+    /// 첫 관찰 결과 뒤에도 계속 지켜볼지. 적용 확인(Applied) 뒤에도 한글이 끝날 때까지 HWPX 전환 감지를 지켜본다.
+    /// </summary>
     public static bool ShouldContinueObserving(RejitStatus status) =>
-        status is RejitStatus.RequestAccepted or RejitStatus.NotObserved;
+        status is RejitStatus.RequestAccepted or RejitStatus.NotObserved or RejitStatus.Applied;
+
+    /// <summary>지난 실행에서 기록된 HWPX 전환 감지를 런처를 열 때 알리는 문구. 없으면 null.</summary>
+    public static string? DescribeConversionAlerts(IReadOnlyList<ConversionAlert> alerts) => alerts.Count == 0
+        ? null
+        : $"지난 {alerts[0].WrittenAt:M월 d일 HH:mm}에 HWP 저장 고정을 적용한 한글이 문서를 HWPX로 바꿔 저장한 것이 감지됐습니다" +
+          (alerts.Count > 1 ? $"(최근 {alerts.Count}건)" : "") + ". " +
+          "한컴 업데이트로 저장 방식이 바뀌었을 수 있습니다. 해당 문서 폴더의 .hwpx 파일을 확인하고 [저장 자가 진단…]으로 다시 확인해 주세요.";
+
+    /// <summary>한컴 업데이트로 한글 빌드가 바뀌었을 때의 안내.</summary>
+    public static string DescribeBuildChange(string previous, LaunchPlan plan) =>
+        $"한글이 업데이트됐습니다({previous} → {plan.BuildLabel ?? "새 빌드"}). " +
+        (plan.Hooked
+            ? "새 빌드에도 HWP 저장 고정을 적용할 수 있습니다. 처음 한 번은 [저장 자가 진단…]으로 결과를 확인해 보세요."
+            : plan.Reason == SaveHookLauncher.NoForcedHwpxReason
+                ? "새 빌드는 HWPX로 강제 저장하지 않아 고정이 필요 없습니다."
+                : "새 빌드에는 아직 HWP 저장 고정을 적용할 수 없습니다. 아래 '사용할 한글'의 안내를 확인하세요.");
 
     /// <summary>
     /// GUI [한글 열기] 직전에 저장된 설정과 바이너리 상태가 화면 표시 시점과 달라지지 않았는지 판정한다.

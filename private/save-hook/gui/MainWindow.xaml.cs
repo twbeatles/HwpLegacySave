@@ -82,8 +82,11 @@ public partial class MainWindow
             {
                 ActivityStatus.Text = LauncherWindowController.FormatUpdateOutcome(previous);
             }
+            // 후킹한 한글이 HWPX로 바꿔 저장한 기록이 있으면 업데이트 결과보다 먼저 알린다.
+            bool alerted = await ShowConversionAlertsAsync();
             // 직전 업데이트 결과를 보여 준 경우에도 새 버전 확인은 한다. 버튼만 바꾸고 결과 문구는 덮지 않는다.
-            await CheckForUpdate(userInitiated: false, keepStatus: previous is not null);
+            await CheckForUpdate(userInitiated: false, keepStatus: previous is not null || alerted);
+            await RefreshBuildCatalogAsync(_shutdown.Token);
         }
 
         private static string DescribeBuild(LaunchPlan? plan) => SaveHookLauncher.DescribePlan(plan);
@@ -180,6 +183,8 @@ public partial class MainWindow
             CompatSwitch.IsEnabled = !_busy;
             UpdateButton.IsEnabled = !_busy;
             ExportButton.IsEnabled = !_busy;
+            SelfTestButton.IsEnabled = !_busy && _plan is not null;
+            ApproveBuildButton.IsEnabled = !_busy;
             RefreshModeDescription();
         }
 

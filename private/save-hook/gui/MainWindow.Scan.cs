@@ -189,6 +189,7 @@ public partial class MainWindow
             _plan = plan;
             _isManualPath = manual;
             HwpPath.Text = plan?.HwpPath ?? "";
+            if (plan is not null) NotifyBuildChange(plan);
             RefreshBuildStatus();
             UpdateButtons();
         }
@@ -200,5 +201,6 @@ public partial class MainWindow
             string? hint = LauncherWindowController.DescribeLaunchHint(_useHook, _plan);
             BuildStatus.Text = _plan is null ? status
                 : $"{(_isManualPath ? "직접 지정" : "자동 선택")} · {status}{(hint is null ? "" : "\n" + hint)}";
+            RefreshApproveButton();
         }
 }

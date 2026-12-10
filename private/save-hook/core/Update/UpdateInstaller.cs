@@ -680,6 +680,10 @@ public static class UpdateInstaller
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
+    /// <summary>작은 서명 파일(검증 빌드 목록 등)을 HTTPS로 받는다. 매니페스트와 같은 제한 시간·재시도·리다이렉트 규칙을 쓴다.</summary>
+    internal static byte[] DownloadSmall(string url, long limit, CancellationToken cancellationToken) =>
+        Download(url, limit, destination: null, cancellationToken);
+
     private static byte[] Download(string url, long limit, Stream? destination, CancellationToken cancellationToken)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)

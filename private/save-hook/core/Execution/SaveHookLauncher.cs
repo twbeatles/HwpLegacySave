@@ -80,6 +80,22 @@ public static class HwpBuildCatalog
 
     public static KnownHwpBuild? Find(string? sha256) => sha256 is null ? null
         : Verified.FirstOrDefault(build => string.Equals(build.Sha256, sha256, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>이 목록(Verified)에 넣을 C# 한 항목. inspect가 새 빌드 등록용으로 출력한다.</summary>
+    public static string FormatCSharpEntry(KnownHwpBuild build) =>
+        $"new(\"{build.Sha256.ToUpperInvariant()}\", \"{build.Product}\", \"{build.FileVersion}\", " +
+        $"new Guid(\"{build.Mvid:D}\"), 0x{build.TargetToken:X8}),";
+
+    /// <summary>profiler/Target.h의 VERIFIED_TARGETS에 넣을 한 항목(같은 MVID·토큰).</summary>
+    public static string FormatProfilerEntry(KnownHwpBuild build)
+    {
+        byte[] bytes = build.Mvid.ToByteArray();
+        uint data1 = BitConverter.ToUInt32(bytes, 0);
+        ushort data2 = BitConverter.ToUInt16(bytes, 4);
+        ushort data3 = BitConverter.ToUInt16(bytes, 6);
+        string tail = string.Join(", ", bytes.Skip(8).Select(value => $"0x{value:X2}"));
+        return $"{{ {{ 0x{data1:X8}, 0x{data2:X4}, 0x{data3:X4}, {{ {tail} }} }}, 0x{build.TargetToken:X8} }},";
+    }
 }
 
 /// <summary>실행 계획(프로세스를 띄우기 전의 전체 결정). dry-run으로 그대로 출력 가능.</summary>
@@ -104,6 +120,15 @@ public sealed record LaunchPlan(
 
     /// <summary>사람이 읽는 빌드 이름(예: "한글 2022 교육기관용 12.0.0.4645").</summary>
     public string? BuildLabel { get; init; }
+
+    /// <summary>서명된 온라인 검증 목록에서 찾은 빌드. 내장 목록 빌드나 그 밖의 빌드면 null.</summary>
+    public KnownHwpBuild? DistributedBuild { get; init; }
+
+    /// <summary>사용자가 이 빌드(SHA-256)에만 실험 적용을 승인해 후킹하는지.</summary>
+    public bool ApprovedBuild { get; init; }
+
+    /// <summary>64비트 한글이라 x64 프로파일러로 후킹하는지.</summary>
+    public bool Uses64BitProfiler { get; init; }
 }
 
 /// <summary>투명 실행(--open) 결과.</summary>
@@ -124,11 +149,42 @@ public static class SaveHookLauncher
     public const string TargetModeVariable = "HWP_SAVEHOOK_TARGET_MODE";
     public const string TargetTokenVariable = "HWP_SAVEHOOK_TARGET_TOKEN";
 
+    /// <summary>compatible 모드에서 프로파일러가 모듈 MVID까지 대조하도록 넘기는 값(런처가 같은 파일에서 읽은 MVID).</summary>
+    public const string TargetMvidVariable = "HWP_SAVEHOOK_TARGET_MVID";
+
+    /// <summary>서명된 온라인 검증 목록에 있는 빌드. 프로파일러는 compatible 모드(토큰·MVID 대조)로 확인한다.</summary>
+    public const string CatalogHashMatchReason = "catalog-hash-match";
+
+    /// <summary>대상 메서드 밖에도 HWPX 경로를 만드는 코드가 있어 대상만 바꿔서는 막을 수 없는 빌드.</summary>
+    public const string AdditionalConversionPathReason = "additional-conversion-path";
+
+    /// <summary>Hwp.exe가 .NET(Core) apphost인 빌드. 아직 지원하지 않는다.</summary>
+    public const string ManagedAppHostReason = "managed-apphost-unsupported";
+
+    /// <summary>검증 목록에 없지만 구조가 같아 사용자가 켜면 적용할 수 있는 빌드.</summary>
+    public const string CompatibleNeedsOptInReason = "compatible-needs-opt-in";
+
     /// <summary>프로파일러 COM 클래스 식별자. C++ 프로파일러의 CLSID와 반드시 일치해야 한다.</summary>
     public const string ProfilerClsid = "{E72ECB74-8EC7-43AE-B9F1-C03CAC1CACD3}";
 
     public static string DefaultProfilerPath =>
         Path.Combine(AppContext.BaseDirectory, "profiler", "HwpSaveHookProfiler.dll");
+
+    /// <summary>x86 프로파일러 옆 x64\ 폴더의 64비트 프로파일러 경로. 64비트 한글에만 쓴다.</summary>
+    public static string GetX64ProfilerPath(string x86ProfilerPath) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(x86ProfilerPath)) ?? ".", "x64", Path.GetFileName(x86ProfilerPath));
+
+    /// <summary>
+    /// 이 Windows 사용자의 설정(빌드별 승인)과 서명된 온라인 검증 목록을 반영한 실행 계획.
+    /// GUI·문서 더블클릭·CLI가 같은 판정을 쓰도록 한 곳에서 묶는다.
+    /// </summary>
+    public static LaunchPlan CreateUserPlan(string hwpPath, bool forceRunWithoutHook, bool allowCompatible,
+        string? profilerDllPath = null, ClrKind clrKind = ClrKind.NetFramework, string? expectedSha256 = null,
+        string? settingsDirectory = null) =>
+        CreatePlan(hwpPath, profilerDllPath ?? DefaultProfilerPath, ProfilerClsid, clrKind,
+            expectedSha256 ?? DefaultExpectedSha256, forceRunWithoutHook, allowCompatible,
+            isBuildApproved: sha => Platform.SaveHookSettings.IsBuildApproved(sha, settingsDirectory),
+            distributedBuilds: Update.SignedBuildCatalog.LoadCachedBuilds(settingsDirectory));
 
     /// <summary>파일의 SHA-256(대문자 16진). 존재하지 않으면 null.</summary>
     public static string? TryHashFile(string path)
@@ -157,27 +213,33 @@ public static class SaveHookLauncher
     /// 인라이닝 억제(COR_PRF_DISABLE_INLINING)와 ReJIT은 프로파일러가 SetEventMask로 처리하므로
     /// 여기서 설정하지 않는다. CLR 종류 미확정이면 Auto로 양쪽 패밀리를 모두 설정(무해).
     /// </summary>
+    /// <param name="x64ProfilerDllPath">64비트 프로파일러. 주면 *_PROFILER_PATH_64도 설정한다.</param>
+    /// <param name="target64Bit">대상 한글이 64비트로 실행되면 true. 공통 *_PROFILER_PATH가 x64 DLL을 가리킨다.</param>
     public static IReadOnlyDictionary<string, string> BuildProfilerEnvironment(
-        string profilerDllPath, string clsid, ClrKind clrKind)
+        string profilerDllPath, string clsid, ClrKind clrKind, string? x64ProfilerDllPath = null, bool target64Bit = false)
     {
         string fullPath = Path.GetFullPath(profilerDllPath);
+        string? fullPath64 = x64ProfilerDllPath is null ? null : Path.GetFullPath(x64ProfilerDllPath);
+        string primary = target64Bit && fullPath64 is not null ? fullPath64 : fullPath;
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
 
         if (clrKind is ClrKind.NetFramework or ClrKind.Auto)
         {
             env["COR_ENABLE_PROFILING"] = "1";
             env["COR_PROFILER"] = clsid;
-            env["COR_PROFILER_PATH"] = fullPath;
-            // 대상은 x86이므로 비트폭별 경로도 명시한다.
+            env["COR_PROFILER_PATH"] = primary;
+            // 비트폭별 경로가 공통 경로보다 우선한다. 프로세스 비트폭에 맞는 DLL만 로드된다.
             env["COR_PROFILER_PATH_32"] = fullPath;
+            if (fullPath64 is not null) env["COR_PROFILER_PATH_64"] = fullPath64;
         }
 
         if (clrKind is ClrKind.NetCore or ClrKind.Auto)
         {
             env["CORECLR_ENABLE_PROFILING"] = "1";
             env["CORECLR_PROFILER"] = clsid;
-            env["CORECLR_PROFILER_PATH"] = fullPath;
+            env["CORECLR_PROFILER_PATH"] = primary;
             env["CORECLR_PROFILER_PATH_32"] = fullPath;
+            if (fullPath64 is not null) env["CORECLR_PROFILER_PATH_64"] = fullPath64;
         }
 
         return env;
@@ -188,30 +250,41 @@ public static class SaveHookLauncher
     /// 검증 목록에 없지만 대상 메서드 구조가 같은 빌드(한글 2018·2020·2024 등)에도 적용할지 여부.
     /// 사용자가 명시적으로 켰을 때만 true로 넘긴다.
     /// </param>
+    /// <param name="isBuildApproved">사용자가 이 SHA-256 빌드에만 실험 적용을 승인했는지. null이면 승인 없음.</param>
+    /// <param name="distributedBuilds">서명을 확인한 온라인 검증 목록. null이면 내장 목록만 쓴다.</param>
     public static LaunchPlan CreatePlan(
         string hwpPath, string profilerDllPath, string clsid, ClrKind clrKind, string expectedSha256,
-        bool forceRunWithoutHook = false, bool allowCompatible = false)
+        bool forceRunWithoutHook = false, bool allowCompatible = false,
+        Func<string, bool>? isBuildApproved = null, IReadOnlyList<KnownHwpBuild>? distributedBuilds = null)
     {
         string resolvedHwp = Path.GetFullPath(hwpPath);
         string resolvedProfiler = Path.GetFullPath(profilerDllPath);
         bool profilerExists = File.Exists(resolvedProfiler);
+        string x64Profiler = GetX64ProfilerPath(resolvedProfiler);
+        bool x64ProfilerExists = profilerExists && File.Exists(x64Profiler);
         // 해시와 구조 분석이 같은 바이트를 공유한다. 파일이 크거나 읽지 못하면
         // actual은 null이어서 hwp-unreadable로 거부된다(512MB 초과 포함).
         byte[]? image = HwpBuildInspector.TryReadImage(resolvedHwp);
         string? actual = image is null ? null : ToHexHash(image);
         KnownHwpBuild? known = HwpBuildCatalog.Find(actual);
+        KnownHwpBuild? distributed = known is null && actual is not null
+            ? distributedBuilds?.FirstOrDefault(entry => string.Equals(entry.Sha256, actual, StringComparison.OrdinalIgnoreCase))
+            : null;
         bool expectedMatch = actual is not null && string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase);
 
         // 검증된 빌드는 카탈로그 값을 쓰고, 그 밖에는 읽은 바이트로 구조를 직접 분석한다.
         // 버전은 카탈로그 빌드의 거부 경로(명시 핀 불일치) 진단에도 쓰이므로 actual이 있으면 읽는다.
         string? fileVersion = actual is not null ? HwpBuildInspector.TryGetFileVersion(resolvedHwp) : null;
-        HwpBuildInfo? build = known is null && actual is not null ? HwpBuildInspector.InspectImage(image!, fileVersion) : null;
+        HwpBuildInfo? build = known is null && actual is not null
+            ? HwpBuildInspector.InspectResolved(image!, resolvedHwp, fileVersion) : null;
         string? label = known is not null ? $"{known.Product} {known.FileVersion}"
+            : distributed is not null ? $"{distributed.Product} {distributed.FileVersion}"
             : build is null ? null
             : string.Join(" ", new[] { build.ProductName, build.FileVersion }.Where(part => !string.IsNullOrEmpty(part)));
 
         GateResult gate;
         TargetMode mode = TargetMode.Verified;
+        bool approved = false;
         int token = known?.TargetToken ?? build?.TargetToken ?? DefaultTargetToken;
         if (forceRunWithoutHook)
         {
@@ -234,35 +307,53 @@ public static class SaveHookLauncher
             // 검증 목록 밖의 빌드는 프로파일러도 이름·시그니처·토큰으로 다시 확인한다(compatible 모드).
             // --expected-sha256로 직접 지정한 해시가 맞으면 개발자 확인으로 보고 구조 판정 없이 시도한다.
             // image는 actual이 null이 아닐 때 non-null이다(위에서 함께 결정된다).
-            build ??= HwpBuildInspector.InspectImage(image!, fileVersion);
-            build = HwpBuildInspector.WithForcedHwpxCheck(build, image!, resolvedHwp);
+            // 검증된 빌드를 명시 핀으로 다시 고른 경우(위 조건을 통과하지 못한 known)는 그 바이트를 분석한다.
+            build ??= HwpBuildInspector.InspectResolved(image!, resolvedHwp, fileVersion);
             token = build.TargetToken ?? DefaultTargetToken;
             if (!expectedMatch && !IsDefaultExpected(expectedSha256))
             {
                 // 사용자가 명시한 핀과 실제 해시가 다르면 구조가 맞아도 후킹하지 않는다.
                 gate = new GateResult(HookDecision.RunWithoutHook, "expected-hash-mismatch", actual);
             }
+            else if (expectedMatch && (known is not null || IsDefaultExpected(expectedSha256)))
+            {
+                gate = new GateResult(HookDecision.Hook, "build-hash-match", actual);
+            }
+            else if (expectedMatch)
+            {
+                gate = new GateResult(HookDecision.Hook, "explicit-hash-match", actual);
+            }
+            else if (distributed is not null && MatchesDistributed(build, distributed) &&
+                     (!build.Is64BitManaged || x64ProfilerExists))
+            {
+                // 서명된 온라인 목록에 있고, 이 파일에서 읽은 MVID·토큰·IL 지문까지 목록과 같다.
+                gate = new GateResult(HookDecision.Hook, CatalogHashMatchReason, actual);
+            }
             else
             {
-                gate = expectedMatch && (known is not null || IsDefaultExpected(expectedSha256))
-                    ? new GateResult(HookDecision.Hook, "build-hash-match", actual)
-                    : expectedMatch
-                        ? new GateResult(HookDecision.Hook, "explicit-hash-match", actual)
-                        : EvaluateStructure(build, actual, allowCompatible);
+                approved = !allowCompatible && isBuildApproved?.Invoke(actual) == true;
+                gate = EvaluateStructure(build, actual, allowCompatible || approved, x64ProfilerExists);
+                approved &= gate.Decision == HookDecision.Hook;
             }
             mode = TargetMode.Compatible;
         }
 
         bool hooked = gate.Decision == HookDecision.Hook;
+        bool uses64Bit = hooked && build?.Is64BitManaged == true;
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
         if (hooked)
         {
-            foreach (KeyValuePair<string, string> entry in BuildProfilerEnvironment(resolvedProfiler, clsid, clrKind))
+            foreach (KeyValuePair<string, string> entry in BuildProfilerEnvironment(resolvedProfiler, clsid, clrKind,
+                         x64ProfilerExists ? x64Profiler : null, uses64Bit))
             {
                 env[entry.Key] = entry.Value;
             }
             env[TargetModeVariable] = mode == TargetMode.Compatible ? "compatible" : "verified";
             env[TargetTokenVariable] = $"0x{token:X8}";
+            if (mode == TargetMode.Compatible && build?.Mvid is Guid mvid)
+            {
+                env[TargetMvidVariable] = mvid.ToString("D");
+            }
         }
 
         return new LaunchPlan(
@@ -274,8 +365,17 @@ public static class SaveHookLauncher
             TargetMode = mode,
             TargetToken = token,
             BuildLabel = string.IsNullOrWhiteSpace(label) ? null : label,
+            DistributedBuild = gate.Reason == CatalogHashMatchReason ? distributed : null,
+            ApprovedBuild = approved,
+            Uses64BitProfiler = uses64Bit,
         };
     }
+
+    /// <summary>온라인 목록의 값이 이 파일에서 직접 읽은 값과 모두 같은지. 목록만 믿고 후킹하지 않는다.</summary>
+    internal static bool MatchesDistributed(HwpBuildInfo build, KnownHwpBuild entry) =>
+        build.HasCompatibleTarget && build.AdditionalConversionCallers.Count == 0 &&
+        build.AppHostAssemblyPath is null &&
+        build.Mvid == entry.Mvid && build.TargetToken == entry.TargetToken;
 
     private static bool IsDefaultExpected(string expectedSha256) =>
         string.Equals(expectedSha256, DefaultExpectedSha256, StringComparison.OrdinalIgnoreCase);
@@ -284,19 +384,26 @@ public static class SaveHookLauncher
     /// 검증 목록에 없는 빌드의 구조 판정. 네이티브 빌드나 대상 메서드가 없는 빌드는 후킹하지 않는다.
     /// 구조가 같아도 메서드의 의미가 바뀌었을 수 있으므로 사용자가 켠 경우에만 적용한다.
     /// </summary>
-    public static GateResult EvaluateStructure(HwpBuildInfo? build, string? actual, bool allowCompatible)
+    /// <param name="x64ProfilerAvailable">64비트 프로파일러(profiler\x64)가 있으면 64비트 관리 빌드도 같은 기준으로 판정한다.</param>
+    public static GateResult EvaluateStructure(HwpBuildInfo? build, string? actual, bool allowCompatible,
+        bool x64ProfilerAvailable = false)
     {
         if (build is null || build.Kind == HwpBuildKind.Unreadable)
         {
             return new(HookDecision.RunWithoutHook, "build-hash-mismatch", actual);
         }
+        if (build.AppHostAssemblyPath is not null)
+        {
+            // .NET(Core)로 옮긴 한글: CoreCLR 프로파일링과 모듈 경로(Hwp.dll) 처리를 아직 실기 검증하지 않았다.
+            return new(HookDecision.RunWithoutHook, ManagedAppHostReason, actual);
+        }
         if (build.Kind == HwpBuildKind.Native)
         {
             return new(HookDecision.RunWithoutHook, "native-build-unsupported", actual);
         }
-        if (!build.IsX86)
+        if (!build.IsX86 && !(build.Is64BitManaged && x64ProfilerAvailable))
         {
-            // x64 등 64비트 managed 빌드: 대상 메서드가 있어도 x86 프로파일러를 쓸 수 없다.
+            // 64비트 managed 빌드인데 x64 프로파일러가 없거나, ARM64 등 프로파일러가 없는 아키텍처.
             // target-not-found로 뭉뚱그리면 사용자가 엉뚱한 방향(재설치 등)으로 대응한다.
             return new(HookDecision.RunWithoutHook, "unsupported-architecture", actual);
         }
@@ -312,11 +419,16 @@ public static class SaveHookLauncher
             // 이름·시그니처는 같지만 본문이 에디션 판정·HWPX 경로 생성을 하지 않는다. false 반환의 의미를 보장할 수 없다.
             return new(HookDecision.RunWithoutHook, "target-semantics-differ", actual);
         }
+        if (build.AdditionalConversionCallers.Count > 0)
+        {
+            // 다른 메서드도 HWPX 경로를 만든다. 대상만 false로 바꾸면 그 경로로 HWPX가 저장될 수 있다.
+            return new(HookDecision.RunWithoutHook, AdditionalConversionPathReason, actual);
+        }
         if (allowCompatible)
         {
             return new(HookDecision.Hook, "compatible-signature", actual);
         }
-        return new(HookDecision.RunWithoutHook, "compatible-needs-opt-in", actual);
+        return new(HookDecision.RunWithoutHook, CompatibleNeedsOptInReason, actual);
     }
 
     /// <summary>실행 계획의 빌드·적용 가능 여부를 사람이 읽는 문장으로 바꾼다. GUI와 투명 실행이 함께 쓴다.</summary>
@@ -329,10 +441,15 @@ public static class SaveHookLauncher
             "build-hash-match" => $"{label} · 검증된 빌드 · HWP 저장 고정 가능",
             "explicit-hash-match" => $"{label} · 직접 지정한 해시와 일치 · HWP 저장 고정 가능(개발자 확인)",
             "expected-hash-mismatch" => "지정한 해시와 다른 한글 실행 파일입니다. --expected-sha256 값을 확인하세요.",
-            "compatible-signature" => $"{label} · 검증 목록에 없는 빌드 · 같은 방식이 통하는 구조라 실험적으로 HWP 저장 고정을 적용합니다.",
-            "compatible-needs-opt-in" => $"{label} · 검증 목록에 없는 빌드입니다. 같은 방식이 통하는 구조라 [고급 설정]의 '검증되지 않은 한글 버전에도 시도'를 켜면 적용할 수 있습니다.",
+            CatalogHashMatchReason => $"{label} · 온라인 검증 목록에 등록된 빌드 · HWP 저장 고정 가능",
+            "compatible-signature" => plan.ApprovedBuild
+                ? $"{label} · 검증 목록에 없는 빌드 · 이 빌드에만 실험 적용을 승인해 HWP 저장 고정을 적용합니다."
+                : $"{label} · 검증 목록에 없는 빌드 · 같은 방식이 통하는 구조라 실험적으로 HWP 저장 고정을 적용합니다.",
+            CompatibleNeedsOptInReason => $"{label} · 검증 목록에 없는 빌드입니다. 같은 방식이 통하는 구조라 [이 빌드에 실험 적용]을 누르거나 [고급 설정]의 '검증되지 않은 한글 버전에도 시도'를 켜면 적용할 수 있습니다.",
+            AdditionalConversionPathReason => $"{label} · 이 한글에는 HWPX로 바꾸는 경로가 하나 더 있어 HWP 저장 고정을 적용하지 않습니다. 이 빌드를 지원하는 런처 업데이트를 기다려 주세요.",
+            ManagedAppHostReason => $"{label} · 한글이 새 .NET 실행 구조로 바뀌어 아직 HWP 저장 고정을 지원하지 않습니다. 이 구조를 지원하는 런처 업데이트를 기다려 주세요.",
             "native-build-unsupported" => $"{label} · .NET 기반이 아닌 Hwp.exe라 이 한글에는 HWP 저장 고정을 적용할 수 없습니다.",
-            "unsupported-architecture" => $"{label} · 64비트 한글이라 HWP 저장 고정을 적용할 수 없습니다(32비트 한글만 지원).",
+            "unsupported-architecture" => $"{label} · 이 한글의 실행 비트폭(64비트 등)에 맞는 구성 파일이 없어 HWP 저장 고정을 적용할 수 없습니다. 런처 ZIP을 최신 버전으로 다시 풀어 주세요.",
             NoForcedHwpxReason => $"{label} · 이 빌드는 HWPX로 강제 저장하지 않아 고정이 필요 없습니다. 한글의 [도구] → [환경 설정] → [파일]에서 고른 형식대로 저장됩니다.",
             "target-not-found" => $"{label} · 저장 형식을 바꾸는 코드를 찾지 못해 이 한글에는 HWP 저장 고정을 적용할 수 없습니다.",
             "target-semantics-differ" => $"{label} · 저장 형식을 바꾸는 코드의 동작이 검증된 빌드와 달라 HWP 저장 고정을 적용하지 않습니다.",

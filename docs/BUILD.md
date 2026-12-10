@@ -6,13 +6,14 @@ Windows x64, .NET 10 SDK, Visual Studio Build Tools의 MSVC x86/x64 및 Windows 
 powershell.exe -NoProfile -File .\Build-Local.ps1
 ```
 
-스크립트는 x86 프로파일러와 CLI를 빌드하고 x64 WPF UI를 .NET Framework 4.8용으로 게시합니다. 마지막으로 런처 테스트를 실행합니다. UI는 아래 경로에 생성됩니다.
+스크립트는 x86·x64 프로파일러와 CLI를 빌드하고 x64 WPF UI를 .NET Framework 4.8용으로 게시합니다. 마지막으로 런처 테스트를 실행합니다. UI는 아래 경로에 생성됩니다.
 
 ```text
 private/save-hook/dist/win-x64/
   HwpSaveHook.exe
   HwpSaveHook.exe.config
   profiler/HwpSaveHookProfiler.dll
+  profiler/x64/HwpSaveHookProfiler.dll
   LICENSE
   THIRD-PARTY-NOTICES.md
 ```
@@ -36,6 +37,8 @@ dotnet private/save-hook/launcher/bin/Release/net10.0-windows/win-x64/hwp-save-h
 gh secret set HWPSAVEHOOK_UPDATE_PRIVATE_KEY -R twbeatles/HwpLegacySave < private/release-keys/update-private-key.txt
 ```
 
+같은 Secret으로 `.github/workflows/publish-builds.yml`이 서명된 검증 빌드 목록을 게시합니다. `updates/verified-builds.txt`를 main에 올리면(또는 매월 1일 만료 60일 전) `builds-sign`으로 `updates/verified-builds.json`을 만들고 `builds-verify`로 검사한 뒤 main에 커밋합니다. 서명 도메인(`hwpsavehook-builds-v1`)이 업데이트 매니페스트와 달라 한쪽 서명을 다른 쪽으로 쓸 수 없습니다. 이 목록으로 런처 릴리스 없이 새 한글 빌드를 검증 빌드로 올릴 수 있습니다([버전별 호환성](VERSION-COMPATIBILITY.md#한컴-업데이트-대응)).
+
 `private/release-keys/`는 `.gitignore` 대상입니다. 개인키를 잃으면 새 키로 바꿔야 하며, 그 전 버전 런처는 자동 업데이트를 받지 못합니다.
 
 GUI의 업데이트 흐름은 다음과 같습니다.
@@ -46,7 +49,7 @@ GUI의 업데이트 흐름은 다음과 같습니다.
 4. 설치 폴더의 `.hwpsavehook-update`에 백업과 복구 기록을 남긴 뒤 파일을 교체합니다. 설치 중 오류가 나면 작업 기록의 파일만 되돌립니다. 중단되면 이미 열린 런처에서도 한글을 시작하기 전에 복구를 안내합니다. 런처를 다시 실행하면 복구 도우미가 이전 설치 복구를 시도합니다. 한글이 실행 중이라 복구할 수 없으면 열려던 문서를 알려 주고, 한글을 닫은 뒤 [확인]으로 다시 시도할 수 있습니다. 복구가 끝나면 그 문서를 엽니다.
 5. 설치 경로별로 결과를 저장합니다. 커밋을 마친 뒤 백신 등이 작업 폴더를 잠시 잡아 정리가 막혀도 설치 성공으로 보고하고, 남은 작업 폴더는 다음 시작에서 정리합니다. 자동 복구가 실패하면 오류와 복구 작업 폴더 경로를 표시합니다. 파일을 바꾸기 전에 멈춘 실패(한글 실행 중, 검증 실패)는 설치가 그대로이므로 이전 런처를 다시 엽니다. 설치된 런처가 시작되지 않을 때는 복구 폴더의 `backup`을 보관하고 릴리스 ZIP에서 정상 런처를 복원합니다.
 
-`--smoke`는 WPF 창을 띄우지 않고 XAML 초기화, 스레드풀(MTA)에서 UI(STA) 스레드로의 `InstallationChoiceWindow` 마샬링, EXE·x86 프로파일러 PE 구조와 설정 파일 XML, 그리고 `.NET Framework 4.8` 런타임 전용 불변조건(비표준 레지스트리 명령 파싱·인자 인용·HTTPS 리다이렉트·실행 파일명 검증)을 검사합니다. `Build-Local.ps1`은 실제 배포 x86 DLL을 로드하고 CLR 시작·ReJIT 콜백 인터페이스 생성 및 비대상 프로세스 활성화 취소(`CORPROF_E_PROFILER_CANCEL_ACTIVATION`)도 확인합니다. 실제 저장과 COM 변환은 한글 설치본에서 별도로 검증합니다. [Windows 파일 교체 API](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)
+`--smoke`는 WPF 창을 띄우지 않고 XAML 초기화, 스레드풀(MTA)에서 UI(STA) 스레드로의 `InstallationChoiceWindow` 마샬링, EXE·x86 프로파일러 PE 구조와 설정 파일 XML, 그리고 `.NET Framework 4.8` 런타임 전용 불변조건(비표준 레지스트리 명령 파싱·인자 인용·HTTPS 리다이렉트·실행 파일명 검증)을 검사합니다. `Build-Local.ps1`은 실제 배포 x86·x64 DLL을 각 아키텍처의 프로브로 로드하고 CLR 시작·ReJIT 콜백 인터페이스 생성 및 비대상 프로세스 활성화 취소(`CORPROF_E_PROFILER_CANCEL_ACTIVATION`)도 확인합니다. x64 DLL은 64비트 .NET 한글이 나올 때를 대비한 것으로, 런처는 그런 빌드를 사용자가 실험 적용했을 때만 씁니다. 실제 저장과 COM 변환은 한글 설치본에서 별도로 검증합니다. [Windows 파일 교체 API](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)
 
 테스트용으로 `HWPSAVEHOOK_UPDATE_MANIFEST_URL` 환경변수에 다른 HTTPS 매니페스트 주소를 지정할 수 있습니다.
 
@@ -88,7 +91,7 @@ dotnet run --project private/save-hook/launcher -- plan --clr netfx --profiler p
 
 `plan`과 `launch`는 `--hwp`가 없으면 CLI의 자동 탐지를 사용합니다. GUI에서 저장한 선택을 재현하려면 `list`로 그 경로를 확인하고 `--hwp PATH`로 명시하세요. 검증되지 않은 빌드에 시도하려면 `--allow-compatible`을 붙입니다. 계획 JSON의 `build`, `targetMode`, `targetToken`으로 판정 결과를 확인할 수 있습니다.
 
-`list`는 찾은 설치본, 자동 선택 결과, 직접 지정한 경로와 유효 여부, 검증·호환 여부, 오토메이션 등록 경로를 JSON으로 출력합니다. `inspect --hwp PATH`에는 `Hwp.exe`, 한글 바로가기 또는 실행 파일이 하나인 설치 폴더를 넘길 수 있습니다. `targetCalls`와 `targetSemanticsMatch`가 IL 지문 결과입니다. 두 명령 모두 한글을 실행하지 않습니다.
+`list`는 찾은 설치본, 자동 선택 결과, 직접 지정한 경로와 유효 여부, 검증·호환 여부, 오토메이션 등록 경로를 JSON으로 출력합니다. `inspect --hwp PATH`에는 `Hwp.exe`, 한글 바로가기 또는 실행 파일이 하나인 설치 폴더를 넘길 수 있습니다. `targetCalls`와 `targetSemanticsMatch`가 IL 지문 결과입니다. `architecture`, `targetFoundByScan`(목록 밖 타입에서 찾음), `additionalConversionCallers`(다른 HWPX 경로 생성 메서드), `appHostAssembly`(.NET apphost)는 한컴 업데이트로 구조가 바뀌었는지 보여 줍니다. 구조 판정을 통과한 빌드면 `catalogEntry`에 검증 목록 세 곳(`updates/verified-builds.txt`·`HwpBuildCatalog.Verified`·`Target.h`)에 넣을 줄이 나옵니다. 두 명령 모두 한글을 실행하지 않습니다.
 
 `list`는 20초, `inspect`는 8초 안에 설치 경로 확인과 파일 검사를 기다립니다. 시간이 지나거나 파일을 읽지 못하면 `inspection-failed`와 종료 코드 5를 반환합니다.
 
@@ -96,7 +99,7 @@ dotnet run --project private/save-hook/launcher -- plan --clr netfx --profiler p
 dotnet run --project private/save-hook/launcher -- inspect --hwp "C:\Program Files (x86)\HNC\Office 2024\HOffice130\Bin\Hwp.exe"
 ```
 
-CLI의 `launch`도 GUI와 같은 실행 경계를 사용합니다. 같은 세션에 한글이 실행 중이거나 다른 런처가 시작하는 중이면 `already-running`을 반환합니다. HWP 모드로 실행하면 로그를 `%LOCALAPPDATA%\HwpSaveHook\logs\`에 만들고, 결과 JSON의 `log`와 `profilingStatus`(`request-accepted`, `applied`, `failed`, `process-exited`, `not-observed`, `disabled`)로 상태를 알려 줍니다.
+CLI의 `launch`도 GUI와 같은 실행 경계를 사용합니다. 같은 세션에 한글이 실행 중이거나 다른 런처가 시작하는 중이면 `already-running`을 반환합니다. HWP 모드로 실행하면 로그를 `%LOCALAPPDATA%\HwpSaveHook\logs\`에 만들고, 결과 JSON의 `log`와 `profilingStatus`(`request-accepted`, `applied`, `failed`, `conversion-observed`, `process-exited`, `not-observed`, `disabled`)로 상태를 알려 줍니다. `conversion-observed`는 고정을 적용했는데도 한글이 HWPX 변환 안내를 실행한 경우입니다. 계획 JSON의 `approvedBuild`(빌드별 승인), `distributedCatalog`(온라인 검증 목록), `profiler64`(x64 프로파일러 사용)도 판정 근거입니다.
 
 문법 오류는 종료 코드 2입니다. `list`는 옵션을 받지 않고 `inspect`는 `--hwp`만 받습니다. 릴리스 서명 명령은 알 수 없는 옵션, 중복 옵션, 값이 빠진 옵션을 거부합니다. 한글 자식이 시작 직후 종료되면 JSON에 `processExitCode`가 포함됩니다.
 
@@ -105,9 +108,9 @@ CLI의 `launch`도 GUI와 같은 실행 경계를 사용합니다. 같은 세션
 | 0 | 계획 출력, 실행 성공(HWP 모드는 요청 접수 이상) 또는 내보내기·서명·검증 성공 |
 | 1 | `export-hwp` 실행·파일·COM 오류 |
 | 2 | 옵션 값 누락·공백, 잘못된 SHA-256·`--clr` 등 입력 오류(`update-*` 오류 포함) |
-| 3 | 읽을 수 있는 `Hwp.exe`를 찾지 못함(`hwp-not-found`), `verify` 판별 불가 |
-| 4 | `verify` 결과가 HWPX |
-| 5 | 설정·연동 쓰기 실패(`failed`), `inspection-failed`, `already-running`, `profiling-unconfirmed`, `process-exited`, `launch-failed` |
+| 3 | 읽을 수 있는 `Hwp.exe`를 찾지 못함(`hwp-not-found`), `verify` 판별 불가, `self-test`에서 문서를 저장하지 않음 |
+| 4 | `verify` 결과가 HWPX, `self-test`에서 HWPX로 바뀜(`converted-to-hwpx`·`conversion-observed`) |
+| 5 | 설정·연동 쓰기 실패(`failed`), `inspection-failed`, `already-running`, `profiling-unconfirmed`, `process-exited`, `launch-failed`, `conversion-observed`(`launch`), `self-test`의 `not-hooked`·`hook-not-reached`·`unknown`, `builds-refresh` 내려받기 실패 |
 | 130 | `export-hwp` 사용자 취소(Ctrl+C) |
 
 ### GUI 설정과 같은 명령
@@ -121,7 +124,9 @@ GUI의 스위치·버튼마다 대응하는 CLI 명령이 있습니다. 환경�
 | [저장 파일 형식 확인] | `verify FILE` (종료 코드 0: HWP, 4: HWPX, 3: 판별 불가) |
 | 바탕화면 아이콘 [만들기]/[삭제] | `shortcut create\|remove [--launcher HwpSaveHook.exe] [--shortcut FILE.lnk]` |
 | 한글 문서 더블클릭에도 적용 | `associate on\|off [--launcher HwpSaveHook.exe]` |
-| 화면 전체 상태 | `status [--launcher HwpSaveHook.exe]` |
+| [이 빌드에 실험 적용] / [이 빌드의 실험 적용 취소] | `approve-build SHA256\|--hwp Hwp.exe`, `revoke-build SHA256\|--hwp Hwp.exe` |
+| [저장 자가 진단…] | `self-test --file DOC.hwp [--hwp PATH] [--work-dir DIR] [--allow-compatible]` (종료 코드 0: 통과, 3: 저장 안 함, 4: HWPX, 5: 적용 불가·고정 미실행·판정 불가) |
+| 화면 전체 상태 | `status [--launcher HwpSaveHook.exe]` (`approvedBuilds`, `buildCatalog` 포함) |
 
 바로가기와 더블클릭 연동은 CLI가 아니라 GUI 실행 파일을 가리켜야 하므로 `--launcher`로 `HwpSaveHook.exe`를 지정합니다. 기본값은 CLI 옆의 `HwpSaveHook.exe`인데, CLI 빌드 출력과 배포 폴더는 서로 다르고 릴리스 ZIP에는 CLI가 없으므로 보통 직접 지정해야 합니다. `--launcher`는 업데이트 스모크와 같은 기준으로 확인합니다. 같은 폴더에 `HwpSaveHook.exe`(관리 코드), `HwpSaveHook.exe.config`, `profiler\HwpSaveHookProfiler.dll`(x86)이 있어야 하며, 이름만 같은 파일이나 다른 이름의 실행 파일은 입력 오류(2)로 거부합니다.
 
@@ -137,6 +142,13 @@ GUI와 다른 점:
 dotnet run --project private/save-hook/launcher -- status --launcher C:\Tools\HwpSaveHook\HwpSaveHook.exe
 dotnet run --project private/save-hook/launcher -- mode off
 dotnet run --project private/save-hook/launcher -- verify "C:\문서\보고서.hwp"
+```
+
+서명된 검증 빌드 목록은 다음 명령으로 다룹니다. `builds-sign`은 `update-sign`처럼 개인키를 환경변수(기본 `HWPSAVEHOOK_UPDATE_PRIVATE_KEY`)로만 받습니다. `builds-verify`는 제품에 내장된 공개키로 서명·만료를 확인하고, `builds-refresh`는 GUI처럼 온라인 목록을 받아 캐시를 갱신합니다(테스트용 주소는 `HWPSAVEHOOK_BUILDS_URL`).
+
+```powershell
+dotnet private/save-hook/launcher/bin/Release/net10.0-windows/win-x64/hwp-save-hook.dll builds-sign --source updates/verified-builds.txt --out verified-builds.json --expires-in-days 180
+dotnet private/save-hook/launcher/bin/Release/net10.0-windows/win-x64/hwp-save-hook.dll builds-verify --catalog verified-builds.json
 ```
 
 문법상 올바르지만 존재하지 않는 DLL 경로는 입력 오류가 아니라 계획의 `profiler-missing`으로 보고합니다. 체크아웃 경로에 공백이나 한글이 있어도 빌드할 수 있습니다.

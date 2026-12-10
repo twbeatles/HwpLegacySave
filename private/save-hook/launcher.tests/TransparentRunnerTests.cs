@@ -29,13 +29,13 @@ internal static class TransparentRunnerTests
     private sealed class StubInteraction : ITransparentInteraction
     {
         public Func<IReadOnlyList<string>, (bool, string?)> Choose = _ => (false, null);
-        public Func<string, bool> NormalMode = _ => false;
+        public Func<string, bool, NormalModeChoice> NormalMode = (_, _) => NormalModeChoice.Cancel;
         public Func<string, bool> Unverified = _ => false;
 
         public (bool Confirmed, string? SelectedPath) ChooseInstallation(IReadOnlyList<string> choices) =>
             Choose(choices);
 
-        public bool ConfirmNormalMode(string detail) => NormalMode(detail);
+        public NormalModeChoice ConfirmNormalMode(string detail, bool canTryThisBuild) => NormalMode(detail, canTryThisBuild);
 
         public bool ConfirmUnverifiedRunning(string reason) => Unverified(reason);
     }
@@ -139,7 +139,7 @@ internal static class TransparentRunnerTests
 
         int normalLaunches = 0;
         TransparentResult normalOther = await TransparentRunner.RunAsync([], Path.GetTempPath(),
-            new StubInteraction { NormalMode = _ => true },
+            new StubInteraction { NormalMode = (_, _) => NormalModeChoice.OpenNormal },
             Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(UnhookedPlan(), true, false, [])),
                 settled: (_, _) => Task.FromResult(RunningHangulState.OtherInstallation),
                 launched: () => normalLaunches++));
@@ -199,7 +199,7 @@ internal static class TransparentRunnerTests
             h.Check("choice lock: it is released after each use", sequential);
         }
 
-        var refuseNormal = new StubInteraction { NormalMode = _ => false };
+        var refuseNormal = new StubInteraction { NormalMode = (_, _) => NormalModeChoice.Cancel };
         TransparentResult declined = await TransparentRunner.RunAsync([], Path.GetTempPath(), refuseNormal,
             Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(
                     UnhookedPlan(), true, false, []))));

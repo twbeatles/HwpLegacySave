@@ -15,8 +15,15 @@ const CLSID CLSID_HwpSaveHookProfiler =
 // 토큰은 빌드마다 달라질 수 있어 이름과 시그니처로 찾는다.
 // 한글 2022는 Hwp.HwpFrame에, 한글 2024 13.0.0.4288은 Hwp.HwpEditorFrame에 같은 메서드가 있다.
 // 런처의 HwpBuildInspector.TargetTypeNames와 같은 목록을 유지한다. 두 타입 이상에서 찾으면 모호하므로 적용하지 않는다.
+// 이 목록에서 찾지 못하면 Hwp 네임스페이스(TARGET_TYPE_NAMESPACE_PREFIX)의 모든 최상위 타입을 훑는다.
+// 이때도 정확히 한 타입에서만 찾아야 하고, 적용 여부는 런처가 넘긴 토큰·MVID로 다시 확인한다.
 #define TARGET_MODULE_BASENAME L"Hwp.exe"
 constexpr const WCHAR* TARGET_TYPE_NAMES[] = { L"Hwp.HwpFrame", L"Hwp.HwpEditorFrame" };
+#define TARGET_TYPE_NAMESPACE_PREFIX L"Hwp."
+
+// 변환 감지(카나리아). 대상 메서드를 막았는데도 이 메서드가 처음 실행(JIT)되면
+// 다른 경로로 HWPX 변환이 일어났다는 뜻이다. 런처의 HwpBuildInspector.ConversionNoticeMethodName과 같다.
+#define CONVERSION_NOTICE_METHOD_NAME L"ShowHwpxConvertedMessage"
 #define TARGET_METHOD_NAME L"ConvertToHwpxPath"
 constexpr BYTE TARGET_METHOD_SIGNATURE[] = {
     IMAGE_CEE_CS_CALLCONV_HASTHIS, 2, ELEMENT_TYPE_BOOLEAN,

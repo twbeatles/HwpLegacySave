@@ -1,0 +1,206 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using HwpSaveHook.Launcher.Inspection;
+
+namespace HwpSaveHook.Launcher.Execution;
+
+/// <summary>저장 자가 진단의 판정.</summary>
+public enum SelfTestVerdict
+{
+    /// <summary>저장하는 동안 HWP 저장 고정이 실행됐고(ReJIT 적용 기록), 결과가 HWP 형식이며 HWPX 파일도 생기지 않았다.</summary>
+    Passed,
+
+    /// <summary>문서가 저장되지 않았다(내용·시각 변화 없음).</summary>
+    NotSaved,
+
+    /// <summary>저장 결과가 HWPX이거나 같은 폴더에 새 .hwpx 파일이 생겼다.</summary>
+    ConvertedToHwpx,
+
+    /// <summary>프로파일러가 HWPX 변환 안내 실행을 감지했다.</summary>
+    ConversionObserved,
+
+    /// <summary>HWP 저장 고정을 적용하지 못했다(실행 계획이 후킹이 아니거나 ReJIT 실패).</summary>
+    NotHooked,
+
+    /// <summary>결과를 판정할 수 없다(문서가 사라졌거나 형식을 읽지 못함).</summary>
+    Unknown,
+
+    /// <summary>
+    /// HWP로 저장됐지만 저장하는 동안 HWP 저장 고정이 실행된 기록이 없다.
+    /// 한글 2024 13.0.0.4288에서는 모든 저장이 ConvertToHwpxPath를 거치므로, 저장했는데 적용 기록이 없으면
+    /// 확인된 경로 밖에서 저장했다는 뜻일 수 있다. 통과로 보지 않는다.
+    /// </summary>
+    HookNotReached,
+}
+
+/// <summary>자가 진단 전 상태. 같은 폴더의 기존 .hwpx는 새로 생긴 것과 구분하려고 기억한다.</summary>
+public sealed record SelfTestSnapshot(string CopyPath, DateTime LastWriteUtc, long Length, IReadOnlyCollection<string> ExistingHwpx);
+
+/// <summary>자가 진단 결과. ExitCode는 CLI 종료 코드와 같다.</summary>
+public sealed record SelfTestOutcome(SelfTestVerdict Verdict, string Message, string? EvidencePath)
+{
+    public int ExitCode => Verdict switch
+    {
+        SelfTestVerdict.Passed => 0,
+        SelfTestVerdict.NotSaved => 3,
+        SelfTestVerdict.ConvertedToHwpx or SelfTestVerdict.ConversionObserved => 4,
+        _ => 5,
+    };
+
+    public bool Passed => Verdict == SelfTestVerdict.Passed;
+}
+
+/// <summary>
+/// 한컴 업데이트 직후 "정말 HWP로 저장되는지"를 반자동으로 확인한다.
+/// 사용자가 고른 .hwp를 작업 폴더에 복사해 HWP 저장 고정으로 열고, 사용자가 저장(Ctrl+S)하고 닫으면
+/// 복사본의 형식과 새 .hwpx 생성 여부, 프로파일러의 변환 감지 기록으로 판정한다. 원본 문서는 건드리지 않는다.
+/// </summary>
+public static class SaveSelfTest
+{
+    public const string CopyFileName = "save-self-test.hwp";
+
+    public static string DefaultRoot =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HwpSaveHook", "self-test");
+
+    /// <summary>원본 .hwp를 새 작업 폴더에 복사하고 비교 기준을 기록한다.</summary>
+    /// <exception cref="InvalidDataException">원본이 HWP 문서가 아니면.</exception>
+    public static SelfTestSnapshot Prepare(string sourceHwp, string? root = null)
+    {
+        if (!File.Exists(sourceHwp)) throw new FileNotFoundException("자가 진단에 쓸 문서를 찾을 수 없습니다.", sourceHwp);
+        SavedFileCheck check = SavedFileInspector.Inspect(sourceHwp);
+        if (check.Kind != SavedFileKind.HwpCandidate)
+        {
+            throw new InvalidDataException("자가 진단에는 HWP 형식으로 저장된 .hwp 문서가 필요합니다. " + check.Note);
+        }
+
+        string folder = Path.Combine(root ?? DefaultRoot,
+            DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(folder);
+        string copy = Path.Combine(folder, CopyFileName);
+        File.Copy(sourceHwp, copy, overwrite: false);
+        // 복사본의 수정 시각을 과거로 돌려, 같은 초 안에 저장해도 변화를 알아볼 수 있게 한다.
+        File.SetLastWriteTimeUtc(copy, DateTime.UtcNow.AddMinutes(-1));
+        return Capture(copy);
+    }
+
+    /// <summary>
+    /// 한글이 강제로 HWPX로 바꾸는 조건. 한글 2024 13.0.0.4288의 ConvertToHwpxPath를 정적 분석한 결과다:
+    /// 교육·공공기관용 에디션이고, 로컬 파일이며, 확장자가 .hwp이고, 형식이 HWP 3.0이 아닐 때만 바꾼다.
+    /// 에디션은 한글 내부(네이티브 코드)에서 정해져 런처가 미리 알 수 없으므로 결과에 함께 알린다.
+    /// </summary>
+    internal const string EditionNote =
+        "참고: 강제 HWPX 변환은 교육·공공기관용 한글에서만 일어나므로, 일반 에디션에서는 고정이 없어도 HWP로 저장됩니다.";
+
+    /// <summary>현재 상태를 비교 기준으로 기록한다.</summary>
+    public static SelfTestSnapshot Capture(string copyPath)
+    {
+        var info = new FileInfo(copyPath);
+        return new SelfTestSnapshot(copyPath, info.LastWriteTimeUtc, info.Length, ListHwpx(Path.GetDirectoryName(copyPath)!));
+    }
+
+    /// <summary>한글을 닫은 뒤의 상태로 판정한다. status는 그 실행의 ReJIT 기록 판정이다.</summary>
+    public static SelfTestOutcome Evaluate(SelfTestSnapshot before, RejitStatus status)
+    {
+        if (status == RejitStatus.ConversionObserved)
+        {
+            return new(SelfTestVerdict.ConversionObserved,
+                "HWP 저장 고정을 적용했는데도 한글이 HWPX 변환을 실행했습니다. 한컴 업데이트로 다른 저장 경로가 생긴 것으로 보입니다. " +
+                "이 빌드는 실험 적용을 끄고 사용하세요.", null);
+        }
+
+        string folder = Path.GetDirectoryName(before.CopyPath)!;
+        string? created = ListHwpx(folder).FirstOrDefault(path =>
+            !before.ExistingHwpx.Contains(path, StringComparer.OrdinalIgnoreCase));
+        if (created is not null)
+        {
+            return new(SelfTestVerdict.ConvertedToHwpx,
+                $"저장하자 HWPX 파일이 새로 생겼습니다({Path.GetFileName(created)}). 이 빌드에서는 HWP 저장 고정이 통하지 않습니다.",
+                created);
+        }
+
+        var info = new FileInfo(before.CopyPath);
+        if (!info.Exists)
+        {
+            return new(SelfTestVerdict.Unknown, "자가 진단 문서가 사라졌습니다. 다른 이름이나 위치로 저장했는지 확인해 주세요.", null);
+        }
+        if (info.LastWriteTimeUtc == before.LastWriteUtc && info.Length == before.Length)
+        {
+            return new(SelfTestVerdict.NotSaved,
+                "문서가 저장되지 않았습니다. 한글에서 내용을 조금 고친 뒤 [저장](Ctrl+S)하고 한글을 닫아 주세요.", before.CopyPath);
+        }
+
+        SavedFileCheck check = SavedFileInspector.Inspect(before.CopyPath);
+        if (check.Kind == SavedFileKind.HwpxCandidate)
+        {
+            return new(SelfTestVerdict.ConvertedToHwpx,
+                "확장자는 .hwp이지만 HWPX 형식으로 저장됐습니다. 이 빌드에서는 HWP 저장 고정이 통하지 않습니다.", before.CopyPath);
+        }
+        if (check.Kind != SavedFileKind.HwpCandidate)
+        {
+            return new(SelfTestVerdict.Unknown, "저장한 문서의 형식을 판정하지 못했습니다. " + check.Note, before.CopyPath);
+        }
+        if (status == RejitStatus.Failed)
+        {
+            return new(SelfTestVerdict.NotHooked,
+                "HWP로 저장됐지만 HWP 저장 고정은 적용하지 못했습니다(ReJIT 실패). " + EditionNote + " 실행 로그를 확인해 주세요.",
+                before.CopyPath);
+        }
+        if (status != RejitStatus.Applied)
+        {
+            return new(SelfTestVerdict.HookNotReached,
+                "HWP로 저장됐지만 저장하는 동안 HWP 저장 고정이 실행된 기록이 없습니다. " +
+                "한컴 업데이트로 저장 경로가 바뀌어 확인된 경로를 거치지 않았을 수 있습니다. " +
+                "이 빌드는 실험 적용을 끄고 실행 로그를 확인해 주세요.",
+                before.CopyPath);
+        }
+        return new(SelfTestVerdict.Passed,
+            "통과: 저장하는 동안 HWP 저장 고정이 실행됐고, 문서가 HWP 형식으로 저장됐습니다. " + EditionNote,
+            before.CopyPath);
+    }
+
+    /// <summary>
+    /// 복사본을 HWP 저장 고정으로 열고, 사용자가 저장하고 한글을 닫을 때까지 기다린 뒤 판정한다.
+    /// 한글이 이미 실행 중이면 문서가 기존 창으로 넘어가 검사가 무의미하므로 HangulAlreadyRunningException을 던진다.
+    /// </summary>
+    /// <param name="installDirectory">런처 설치 폴더. 주면 업데이트 교체와 겹치지 않게 실행 파일 사용을 표시한다.</param>
+    public static async Task<SelfTestOutcome> RunAsync(LaunchPlan plan, SelfTestSnapshot snapshot,
+        string? installDirectory = null, CancellationToken cancellationToken = default)
+    {
+        if (!plan.Hooked)
+        {
+            return new(SelfTestVerdict.NotHooked,
+                "선택한 한글에는 HWP 저장 고정을 적용할 수 없어 자가 진단을 하지 않았습니다. " + SaveHookLauncher.DescribePlan(plan), null);
+        }
+
+        string log = RejitLog.NewPath();
+        Process Start() => SaveHookLauncher.Launch(plan, [snapshot.CopyPath], log);
+        using Process process = await Task.Run(() => installDirectory is null
+            ? Start()
+            : Update.UpdateTransaction.UseRuntimeFiles(installDirectory, Start), cancellationToken).ConfigureAwait(false);
+        int processId = process.Id;
+        // 변환 감지는 한글이 끝날 때까지 지켜본다. 감지되면 곧바로 판정한다(한글 안에도 경고 창이 뜬다).
+        bool converted = await RejitLog.WaitForConversionAsync(process, log, plan.TargetToken, cancellationToken)
+            .ConfigureAwait(false);
+        RejitStatus status = converted
+            ? RejitStatus.ConversionObserved
+            : ReadFinalStatus(log, processId, plan.TargetToken);
+        SelfTestOutcome outcome = Evaluate(snapshot, status);
+        if (outcome.Passed) RejitLog.TryDelete(log);
+        return outcome;
+    }
+
+    private static RejitStatus ReadFinalStatus(string log, int processId, int targetToken)
+    {
+        try { return RejitLog.ReadStatus(RejitLog.ReadLines(log), processId, targetToken); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return RejitStatus.NotObserved; }
+    }
+
+    private static IReadOnlyCollection<string> ListHwpx(string folder) =>
+        Directory.Exists(folder) ? Directory.GetFiles(folder, "*.hwpx") : [];
+}

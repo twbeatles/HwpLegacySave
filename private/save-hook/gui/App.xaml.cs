@@ -260,15 +260,35 @@ public partial class App : Application
                 return (true, choice.SelectedPath);
             });
 
-        public bool ConfirmNormalMode(string detail) =>
+        public NormalModeChoice ConfirmNormalMode(string detail, bool canTryThisBuild) =>
             InvokeOnUi(() =>
+            {
                 // 예: 한컴 자동 업데이트로 Hwp.exe 빌드가 바뀐 경우. 조용히 일반 모드로 열면 HWPX로 저장된다.
-                MessageBox.Show(
-                    "선택한 한글에는 HWP 저장 고정을 적용할 수 없습니다.\n" +
-                    "그대로 열어 저장하면 HWPX(.hwpx)로 바뀔 수 있습니다.\n\n" +
-                    $"사유: {detail}\n\n" +
-                    "고정 없이 열까요? 자세한 상태는 한글 HWP 저장 런처(HwpSaveHook.exe)에서 볼 수 있습니다.",
-                    Title, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK);
+                string intro = "선택한 한글에는 지금 HWP 저장 고정을 적용할 수 없습니다.\n" +
+                               "그대로 열어 저장하면 HWPX(.hwpx)로 바뀔 수 있습니다.\n\n" +
+                               $"사유: {detail}\n\n";
+                if (!canTryThisBuild)
+                {
+                    return MessageBox.Show(
+                        intro + "고정 없이 열까요? 자세한 상태는 한글 HWP 저장 런처(HwpSaveHook.exe)에서 볼 수 있습니다.",
+                        Title, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK
+                        ? NormalModeChoice.OpenNormal
+                        : NormalModeChoice.Cancel;
+                }
+
+                // 구조 판정은 통과한 빌드다. 이 빌드(SHA-256)에만 실험 적용을 승인할 수 있다.
+                MessageBoxResult answer = MessageBox.Show(
+                    intro +
+                    "[예] 이 빌드에 실험 적용: 이 한글 빌드에만 HWP 저장 고정을 시도합니다. 처음 저장한 뒤 형식을 꼭 확인하세요.\n" +
+                    "[아니요] 고정 없이 열기\n[취소] 열지 않기",
+                    Title, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+                return answer switch
+                {
+                    MessageBoxResult.Yes => NormalModeChoice.TryThisBuild,
+                    MessageBoxResult.No => NormalModeChoice.OpenNormal,
+                    _ => NormalModeChoice.Cancel,
+                };
+            });
 
         public bool ConfirmUnverifiedRunning(string reason) =>
             InvokeOnUi(() =>

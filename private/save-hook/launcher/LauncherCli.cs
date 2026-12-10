@@ -28,6 +28,8 @@ internal static class LauncherCli
         "       hwp-save-hook list\n" +
         "       hwp-save-hook export-hwp INPUT.hwpx OUTPUT.hwp\n" +
         SettingsCommands.Usage + "\n" +
+        SelfTestCommand.Usage + "\n" +
+        BuildCatalogCommands.Usage + "\n" +
         "       hwp-save-hook update-keygen --private-key-out FILE\n" +
         "       hwp-save-hook update-sign --version V --artifact ZIP --url URL --out FILE [--private-key-env NAME] [--expires-in-days N]\n" +
         "       hwp-save-hook update-verify --version V --artifact ZIP --manifest FILE";
@@ -49,6 +51,8 @@ internal static class LauncherCli
             return 2;
         }
         if (command == "export-hwp") return ExportCommand.ExportHwp(args);
+        if (command == "self-test") return SelfTestCommand.Run(args[1..]);
+        if (BuildCatalogCommands.Handles(command)) return BuildCatalogCommands.Run(command, args[1..]);
         if (SettingsCommands.Handles(command)) return SettingsCommands.Run(command, args[1..]);
         if (command is not ("plan" or "launch" or "inspect"))
         {
@@ -131,12 +135,16 @@ internal static class LauncherCli
         LaunchPlan? plan;
         try
         {
+            // GUI와 같은 사용자 설정(빌드별 승인)과 서명된 온라인 검증 목록을 쓴다. 설정 폴더는 HWPSAVEHOOK_SETTINGS_DIR로 격리할 수 있다.
+            string? settings = SettingsCommands.GetSettingsDirectory();
             plan = HwpInstallations.InspectWithTimeoutAsync<LaunchPlan?>(token =>
             {
                 string? path = HwpInstallations.FindPreferred(hwp, token);
                 token.ThrowIfCancellationRequested();
                 return path is null ? null : SaveHookLauncher.CreatePlan(path, profiler,
-                    SaveHookLauncher.ProfilerClsid, clr, expected, forceNoHook, allowCompatible);
+                    SaveHookLauncher.ProfilerClsid, clr, expected, forceNoHook, allowCompatible,
+                    isBuildApproved: sha => SaveHookSettings.IsBuildApproved(sha, settings),
+                    distributedBuilds: SignedBuildCatalog.LoadCachedBuilds(settings));
             }).GetAwaiter().GetResult();
         }
         catch (Exception error) when (error is ArgumentException or NotSupportedException)
@@ -169,6 +177,9 @@ internal static class LauncherCli
             ["build"] = plan.BuildLabel,
             ["targetMode"] = plan.TargetMode == TargetMode.Compatible ? "compatible" : "verified",
             ["targetToken"] = $"0x{plan.TargetToken:X8}",
+            ["approvedBuild"] = plan.ApprovedBuild,
+            ["distributedCatalog"] = plan.DistributedBuild is not null,
+            ["profiler64"] = plan.Uses64BitProfiler,
             ["environment"] = InstallDiagnostics.ToJson(plan.ProfilerEnvironment),
         };
 
@@ -200,11 +211,17 @@ internal static class LauncherCli
                     RejitStatus.Applied => "applied",
                     RejitStatus.Failed => "failed",
                     RejitStatus.ProcessExited => "process-exited",
+                    RejitStatus.ConversionObserved => "conversion-observed",
                     _ => "not-observed"
                 };
-                if (state is RejitStatus.Failed or RejitStatus.ProcessExited or RejitStatus.NotObserved)
+                if (state is RejitStatus.Failed or RejitStatus.ProcessExited or RejitStatus.NotObserved or RejitStatus.ConversionObserved)
                 {
-                    output["status"] = state == RejitStatus.ProcessExited ? "process-exited" : "profiling-unconfirmed";
+                    output["status"] = state switch
+                    {
+                        RejitStatus.ProcessExited => "process-exited",
+                        RejitStatus.ConversionObserved => "conversion-observed",
+                        _ => "profiling-unconfirmed",
+                    };
                     if (state == RejitStatus.ProcessExited) output["processExitCode"] = process.ExitCode;
                     InstallDiagnostics.WriteJson(output);
                     return 5;

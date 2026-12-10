@@ -33,3 +33,24 @@ dotnet private/save-hook/launcher/bin/Release/net10.0-windows/win-x64/hwp-save-h
   --url https://github.com/twbeatles/HwpLegacySave/releases/download/v1.2.1/HwpSaveHook-win-x64.zip `
   --out updates/latest.json
 ```
+
+## 검증 빌드 목록
+
+`verified-builds.txt`는 런처 배포 없이 새 한글 빌드를 검증 빌드로 올리는 원본 목록입니다. main에 올리면 `.github/workflows/publish-builds.yml`이 같은 Secret으로 서명해 `verified-builds.json`을 커밋합니다. 런처는 창을 열 때 아래 주소에서 받습니다.
+
+```text
+https://raw.githubusercontent.com/twbeatles/HwpLegacySave/main/updates/verified-builds.json
+```
+
+서명 대상 문자열은 다음과 같습니다. 업데이트 매니페스트와 첫 줄이 달라 서로 바꿔 쓸 수 없습니다. `builds`는 `SHA256|MVID|0xTOKEN|제품|버전`을 `;`로 이은 값입니다.
+
+```text
+hwpsavehook-builds-v1
+issued_at=<UTC ISO-8601>
+expires_at=<UTC ISO-8601>
+builds=<항목들>
+```
+
+- 런처는 캐시보다 `issued_at`이 나중인 목록만 저장합니다(이전 목록으로 되돌리기 방지). 만료(180일)되면 내장 목록만 씁니다. 워크플로는 매월 1일 만료 60일 전부터 다시 서명합니다.
+- 목록에 있어도 런처는 파일의 MVID·토큰·IL 지문과 추가 변환 경로 여부를 다시 확인합니다. 하나라도 다르면 적용하지 않습니다.
+- 실기 검증을 마친 빌드만 넣습니다. 줄은 `hwp-save-hook inspect --hwp PATH` 출력의 `catalogEntry.source`를 그대로 씁니다.

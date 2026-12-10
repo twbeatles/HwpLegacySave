@@ -88,6 +88,142 @@ public static class SaveHookSettings
     public static void WriteCompatibleEnabled(bool enabled, string? settingsDirectory = null) =>
         WriteSettingAtomic(GetCompatibleModeFilePath(settingsDirectory), enabled ? "on" : "off", settingsDirectory);
 
+    // ----------------------------------------------------------------------------------------------
+    // 빌드별 실험 적용 승인. 전역 스위치(compatible-mode.txt)와 달리 승인한 SHA-256 빌드에만 적용되므로
+    // 한컴이 다시 업데이트하면(해시가 바뀌면) 새 빌드에 대해 다시 묻는다.
+    // ----------------------------------------------------------------------------------------------
+
+    public static string GetApprovedBuildsFilePath(string? settingsDirectory = null) =>
+        Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "approved-builds.txt");
+
+    /// <summary>승인한 빌드의 SHA-256(대문자) 목록. 읽지 못하면 안전하게 빈 목록이다.</summary>
+    public static IReadOnlyList<string> ReadApprovedBuilds(string? settingsDirectory = null)
+    {
+        try
+        {
+            return ParseApprovedBuilds(ReadSettingText(GetApprovedBuildsFilePath(settingsDirectory)));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return [];
+        }
+    }
+
+    internal static IReadOnlyList<string> ParseApprovedBuilds(string text) => text
+        .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+        .Select(line => line.Trim().ToUpperInvariant())
+        .Where(IsSha256Hex)
+        .Distinct(StringComparer.Ordinal)
+        .ToList();
+
+    public static bool IsBuildApproved(string? sha256, string? settingsDirectory = null) =>
+        sha256 is not null && ReadApprovedBuilds(settingsDirectory).Contains(sha256.ToUpperInvariant(), StringComparer.Ordinal);
+
+    /// <summary>이 빌드에만 실험 적용을 승인한다. 이미 있으면 그대로 둔다.</summary>
+    public static void ApproveBuild(string sha256, string? settingsDirectory = null)
+    {
+        if (!IsSha256Hex(sha256)) throw new ArgumentException("SHA-256은 16진수 64자여야 합니다.", nameof(sha256));
+        string normalized = sha256.ToUpperInvariant();
+        List<string> builds = ReadApprovedBuilds(settingsDirectory).ToList();
+        if (builds.Contains(normalized, StringComparer.Ordinal)) return;
+        builds.Add(normalized);
+        // 한컴 업데이트마다 한 줄씩 늘어나므로 최근 32개만 남긴다.
+        WriteSettingAtomic(GetApprovedBuildsFilePath(settingsDirectory),
+            string.Join("\n", builds.Skip(Math.Max(0, builds.Count - 32))) + "\n", settingsDirectory);
+    }
+
+    /// <summary>승인을 취소한다. 지운 것이 있으면 true.</summary>
+    public static bool RevokeBuild(string sha256, string? settingsDirectory = null)
+    {
+        string normalized = sha256.Trim().ToUpperInvariant();
+        List<string> builds = ReadApprovedBuilds(settingsDirectory).ToList();
+        if (!builds.Remove(normalized)) return false;
+        WriteSettingAtomic(GetApprovedBuildsFilePath(settingsDirectory),
+            builds.Count == 0 ? "" : string.Join("\n", builds) + "\n", settingsDirectory);
+        return true;
+    }
+
+    internal static bool IsSha256Hex(string? value) =>
+        value is { Length: 64 } && value.All(Uri.IsHexDigit);
+
+    // ----------------------------------------------------------------------------------------------
+    // 한글 빌드 변경 감지. 설치 경로마다 마지막으로 본 SHA-256과 이름을 남겨, 한컴 자동 업데이트로
+    // Hwp.exe가 바뀐 것을 사용자에게 알린다.
+    // ----------------------------------------------------------------------------------------------
+
+    public static string GetSeenBuildsFilePath(string? settingsDirectory = null) =>
+        Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "seen-builds.txt");
+
+    /// <summary>
+    /// 이 경로에서 본 빌드를 기록하고, 전에 다른 빌드를 봤으면 그 이름(없으면 "이전 빌드")을 돌려준다.
+    /// 처음 보는 경로이거나 같은 빌드면 null. 기록 실패는 실행에 영향을 주지 않는다.
+    /// </summary>
+    public static string? ObserveBuild(string hwpPath, string sha256, string? label, string? settingsDirectory = null)
+    {
+        try
+        {
+            string file = GetSeenBuildsFilePath(settingsDirectory);
+            string text;
+            try { text = ReadSettingText(file); }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { text = ""; }
+
+            var entries = new List<(string Path, string Sha, string Label)>();
+            foreach (string line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] parts = line.Split('\t');
+                if (parts.Length == 3 && IsSha256Hex(parts[1])) entries.Add((parts[0], parts[1], parts[2]));
+            }
+
+            int index = entries.FindIndex(entry => string.Equals(entry.Path, hwpPath, StringComparison.OrdinalIgnoreCase));
+            string normalized = sha256.ToUpperInvariant();
+            string cleanLabel = (label ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+            string? previous = null;
+            if (index >= 0)
+            {
+                if (string.Equals(entries[index].Sha, normalized, StringComparison.OrdinalIgnoreCase)) return null;
+                previous = string.IsNullOrWhiteSpace(entries[index].Label) ? "이전 빌드" : entries[index].Label;
+                entries[index] = (hwpPath, normalized, cleanLabel);
+            }
+            else
+            {
+                entries.Add((hwpPath, normalized, cleanLabel));
+            }
+            WriteSettingAtomic(file, string.Join("\n", entries.Skip(Math.Max(0, entries.Count - 16))
+                .Select(entry => $"{entry.Path}\t{entry.Sha}\t{entry.Label}")) + "\n", settingsDirectory);
+            return previous;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    // ----------------------------------------------------------------------------------------------
+    // HWPX 전환 감지 경고를 마지막으로 보여 준 시각(UTC). 그 뒤에 기록된 감지만 다시 알린다.
+    // ----------------------------------------------------------------------------------------------
+
+    public static string GetConversionAlertAckFilePath(string? settingsDirectory = null) =>
+        Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "conversion-alert-ack.txt");
+
+    public static DateTime ReadConversionAlertAck(string? settingsDirectory = null)
+    {
+        try
+        {
+            string text = ReadSettingText(GetConversionAlertAckFilePath(settingsDirectory)).Trim();
+            return DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                out DateTime value) ? value : DateTime.MinValue;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return DateTime.MinValue;
+        }
+    }
+
+    public static void WriteConversionAlertAck(DateTime utc, string? settingsDirectory = null) =>
+        WriteSettingAtomic(GetConversionAlertAckFilePath(settingsDirectory),
+            utc.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture), settingsDirectory);
+
     internal static string GetPathPreferenceFilePath(string? settingsDirectory = null) =>
         Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "hwp-path-preference.txt");
 

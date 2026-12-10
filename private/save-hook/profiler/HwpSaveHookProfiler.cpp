@@ -107,6 +107,36 @@ static mdMethodDef ReadExpectedToken()
     return static_cast<mdMethodDef>(token);
 }
 
+// 런처가 같은 파일에서 읽은 모듈 MVID("D" 형식). compatible 모드에서 주어지면 실제 MVID와 같아야 한다.
+static bool ReadExpectedMvid(GUID* mvid)
+{
+    WCHAR value[64]{};
+    const DWORD count = GetEnvironmentVariableW(L"HWP_SAVEHOOK_TARGET_MVID", value, ARRAYSIZE(value));
+    if (count != 36) return false;
+    WCHAR braced[40]{};
+    swprintf_s(braced, L"{%s}", value);
+    return IIDFromString(braced, mvid) == S_OK;
+}
+
+// HWP_SAVEHOOK_ALERT=0이면 변환 감지 시 한글 안에 경고 창을 띄우지 않는다(로그만 남긴다).
+static bool ReadAlertEnabled()
+{
+    WCHAR value[8]{};
+    const DWORD count = GetEnvironmentVariableW(L"HWP_SAVEHOOK_ALERT", value, ARRAYSIZE(value));
+    return !(count > 0 && count < ARRAYSIZE(value) && wcscmp(value, L"0") == 0);
+}
+
+static DWORD WINAPI ShowConversionAlert(void*)
+{
+    MessageBoxW(nullptr,
+        L"이 한글 빌드에서 HWP 저장 고정이 막지 못한 HWPX 변환이 일어났습니다.\n\n"
+        L"방금 저장한 문서가 .hwpx로 저장됐을 수 있습니다. 저장 위치를 확인하고, "
+        L"한글 HWP 저장 런처에서 [저장 파일 형식 확인]으로 형식을 확인해 주세요.",
+        L"한글 HWP 저장 런처",
+        MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+    return 0;
+}
+
 // ----------------------------------------------------------------------------
 // 프로파일러 콜백. CLR v4(.NET Framework 4.x)는 ICorProfilerCallback2까지만 구현한
 // 프로파일러를 "이전 버전 CLR용(V2 레거시)"으로 보고 기본 차단한다(.NET Runtime 이벤트
@@ -164,6 +194,8 @@ public:
 
         m_compatibleMode = ReadCompatibleMode();
         m_expectedToken = ReadExpectedToken();
+        m_hasExpectedMvid = ReadExpectedMvid(&m_expectedMvid);
+        m_alertEnabled = ReadAlertEnabled();
 
         HRESULT hr = runtime->QueryInterface(__uuidof(ICorProfilerInfo4), (void**)&m_info);
         if (FAILED(hr))
@@ -275,9 +307,20 @@ public:
 
     HRESULT STDMETHODCALLTYPE JITCompilationStarted(FunctionID functionId, BOOL) override
     {
-        if (IsTargetFunction(functionId))
+        ModuleID moduleId = 0;
+        mdToken token = 0;
+        if (!m_targetModule.load() || !m_info ||
+            m_info->GetFunctionInfo(functionId, nullptr, &moduleId, &token) != S_OK)
+        {
+            return S_OK;
+        }
+        if (IsTarget(moduleId, token))
         {
             Log("JITCompilationStarted: original target version.");
+        }
+        else if (moduleId == m_targetModule.load() && IsConversionNotice(token))
+        {
+            ReportConversionObserved(token);
         }
         return S_OK;
     }
@@ -450,6 +493,7 @@ private:
         GUID mvid{};
         mdMethodDef method = mdMethodDefNil;
         int matches = 0;
+        bool byScan = false;
         const bool scope = metadata->GetScopeProps(nullptr, 0, nullptr, &mvid) == S_OK;
         for (const WCHAR* typeName : TARGET_TYPE_NAMES)
         {
@@ -463,6 +507,22 @@ private:
                 matches++;
             }
         }
+        if (scope && matches == 0)
+        {
+            // 한컴이 대상 메서드를 다른 타입으로 옮긴 경우. Hwp 네임스페이스 전체에서 정확히 한 곳만 인정한다.
+            ScanNamespaceTypes(metadata, [&](mdTypeDef type)
+            {
+                mdMethodDef candidate = mdMethodDefNil;
+                if (metadata->FindMethod(type, TARGET_METHOD_NAME, TARGET_METHOD_SIGNATURE,
+                        sizeof(TARGET_METHOD_SIGNATURE), &candidate) == S_OK)
+                {
+                    method = candidate;
+                    matches++;
+                }
+            });
+            byScan = matches == 1;
+        }
+        if (scope && matches == 1) CollectConversionNotices(metadata);
         metadata->Release();
         if (matches != 1)
         {
@@ -485,6 +545,13 @@ private:
                 Log("ModuleLoadFinished: compatible mode token mismatch (found=0x%08lX expected=0x%08lX).",
                     (ULONG)method, (ULONG)m_expectedToken);
             }
+            else if (m_hasExpectedMvid && mvid != m_expectedMvid)
+            {
+                // 런처가 검사한 파일과 실제로 로드된 모듈이 다르다(검사 후 교체 등).
+                verified = false;
+                Log("ModuleLoadFinished: compatible mode MVID mismatch.");
+            }
+            if (verified && byScan) Log("ModuleLoadFinished: target found by namespace scan.");
         }
         else
         {
@@ -501,6 +568,82 @@ private:
         if (verified) m_targetToken.store(method);
         else ReportVerifyFailure();
         return verified;
+    }
+
+    // Hwp 네임스페이스에 직접 속한 최상위 타입만 넘긴다(런처의 TargetTypeNamespace 규칙과 같다).
+    template <typename Visit>
+    static void ScanNamespaceTypes(IMetaDataImport* metadata, Visit visit)
+    {
+        HCORENUM types = nullptr;
+        mdTypeDef batch[64];
+        ULONG count = 0;
+        const size_t prefixLength = wcslen(TARGET_TYPE_NAMESPACE_PREFIX);
+        while (metadata->EnumTypeDefs(&types, batch, ARRAYSIZE(batch), &count) == S_OK && count > 0)
+        {
+            for (ULONG i = 0; i < count; ++i)
+            {
+                WCHAR name[512];
+                ULONG length = 0;
+                DWORD flags = 0;
+                if (metadata->GetTypeDefProps(batch[i], name, ARRAYSIZE(name), &length, &flags, nullptr) != S_OK ||
+                    IsTdNested(flags) || wcsncmp(name, TARGET_TYPE_NAMESPACE_PREFIX, prefixLength) != 0 ||
+                    wcschr(name + prefixLength, L'.') != nullptr)
+                {
+                    continue;
+                }
+                visit(batch[i]);
+            }
+        }
+        if (types) metadata->CloseEnum(types);
+    }
+
+    // 변환 안내 메서드(ShowHwpxConvertedMessage)의 토큰을 모은다. 이름만 같으면 모두 감시한다.
+    void CollectConversionNotices(IMetaDataImport* metadata)
+    {
+        HCORENUM types = nullptr;
+        mdTypeDef batch[64];
+        ULONG count = 0;
+        while (metadata->EnumTypeDefs(&types, batch, ARRAYSIZE(batch), &count) == S_OK && count > 0)
+        {
+            for (ULONG i = 0; i < count && m_noticeCount < ARRAYSIZE(m_noticeTokens); ++i)
+            {
+                HCORENUM methods = nullptr;
+                mdMethodDef found[8];
+                ULONG methodCount = 0;
+                while (metadata->EnumMethodsWithName(&methods, batch[i], CONVERSION_NOTICE_METHOD_NAME,
+                           found, ARRAYSIZE(found), &methodCount) == S_OK && methodCount > 0)
+                {
+                    for (ULONG j = 0; j < methodCount && m_noticeCount < ARRAYSIZE(m_noticeTokens); ++j)
+                    {
+                        m_noticeTokens[m_noticeCount++] = found[j];
+                    }
+                }
+                if (methods) metadata->CloseEnum(methods);
+            }
+        }
+        if (types) metadata->CloseEnum(types);
+        Log("ModuleLoadFinished: watching %lu conversion notice method(s).", (ULONG)m_noticeCount);
+    }
+
+    bool IsConversionNotice(mdToken token) const
+    {
+        for (size_t i = 0; i < m_noticeCount; ++i)
+        {
+            if (m_noticeTokens[i] == token) return true;
+        }
+        return false;
+    }
+
+    // 대상 메서드를 막았는데도 변환 안내가 실행됐다. 한 번만 기록하고, 허용되면 경고 창을 띄운다.
+    void ReportConversionObserved(mdToken notice)
+    {
+        bool expected = false;
+        if (!m_conversionReported.compare_exchange_strong(expected, true)) return;
+        Log("HwpxConversionObserved: notice token=0x%08lX.", (ULONG)notice);
+        LogRejitState(m_targetToken.load(), "conversion-observed");
+        if (!m_alertEnabled) return;
+        HANDLE thread = CreateThread(nullptr, 0, ShowConversionAlert, nullptr, 0, nullptr);
+        if (thread) CloseHandle(thread);
     }
 
     void ReportVerifyFailure() const
@@ -575,6 +718,12 @@ private:
     HANDLE m_workerDone = nullptr;
     bool m_compatibleMode = false;
     mdMethodDef m_expectedToken = mdTokenNil;
+    GUID m_expectedMvid{};
+    bool m_hasExpectedMvid = false;
+    bool m_alertEnabled = true;
+    mdMethodDef m_noticeTokens[8]{};
+    size_t m_noticeCount = 0;
+    std::atomic<bool> m_conversionReported{false};
     WCHAR m_executable[1024]{};
 };
 

@@ -1,0 +1,110 @@
+using System;
+using System.IO;
+using System.Runtime.Versioning;
+using System.Security;
+using System.Text.Json.Nodes;
+using HwpSaveHook.Launcher.Discovery;
+using HwpSaveHook.Launcher.Execution;
+using HwpSaveHook.Launcher.Platform;
+
+/// <summary>
+/// GUI [저장 자가 진단…]과 같은 검사. 고른 .hwp의 복사본을 HWP 저장 고정으로 열고,
+/// 사용자가 저장하고 한글을 닫으면 결과를 판정한다. 원본은 바뀌지 않는다.
+/// 종료 코드: 0 통과, 3 저장하지 않음, 4 HWPX로 바뀜(변환 감지 포함), 5 적용 불가·판정 불가, 2 사용법 오류.
+/// </summary>
+[SupportedOSPlatform("windows")]
+internal static class SelfTestCommand
+{
+    internal const string Usage =
+        "       hwp-save-hook self-test --file DOCUMENT.hwp [--hwp PATH] [--work-dir DIR] [--allow-compatible]";
+
+    public static int Run(string[] args)
+    {
+        string? file = null, hwp = null, workDir = null;
+        bool allowCompatible = false;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--allow-compatible")
+            {
+                allowCompatible = true;
+                continue;
+            }
+            if (args[i] is not ("--file" or "--hwp" or "--work-dir") || i + 1 == args.Length ||
+                string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+            {
+                Console.Error.WriteLine("Usage:\n" + Usage);
+                return 2;
+            }
+            string value = args[++i];
+            switch (args[i - 1])
+            {
+                case "--file": file = value; break;
+                case "--hwp": hwp = value; break;
+                default: workDir = value; break;
+            }
+        }
+        if (file is null)
+        {
+            Console.Error.WriteLine("Usage:\n" + Usage);
+            return 2;
+        }
+
+        try
+        {
+            string? settings = SettingsCommands.GetSettingsDirectory();
+            bool compatible = allowCompatible || SaveHookSettings.ReadCompatibleEnabled(settings);
+            LaunchPlan? plan = HwpInstallations.InspectWithTimeoutAsync<LaunchPlan?>(token =>
+            {
+                string? path = HwpInstallations.FindPreferred(hwp, token);
+                token.ThrowIfCancellationRequested();
+                return path is null ? null : SaveHookLauncher.CreateUserPlan(path, forceRunWithoutHook: false,
+                    allowCompatible: compatible, settingsDirectory: settings);
+            }).GetAwaiter().GetResult();
+            if (plan is null)
+            {
+                InstallDiagnostics.WriteJson(new JsonObject
+                {
+                    ["command"] = "self-test", ["status"] = "hwp-not-found", ["note"] = "No readable Hwp.exe found. Pass --hwp PATH.",
+                });
+                return 3;
+            }
+
+            SelfTestSnapshot snapshot = SaveSelfTest.Prepare(file, workDir);
+            Console.Error.WriteLine($"Opened a copy of the document: {snapshot.CopyPath}");
+            Console.Error.WriteLine("Edit it a little, save it (Ctrl+S), then close Hangul. Waiting...");
+            SelfTestOutcome outcome = SaveSelfTest.RunAsync(plan, snapshot, AppContext.BaseDirectory).GetAwaiter().GetResult();
+            InstallDiagnostics.WriteJson(new JsonObject
+            {
+                ["command"] = "self-test",
+                ["status"] = outcome.Verdict switch
+                {
+                    SelfTestVerdict.Passed => "passed",
+                    SelfTestVerdict.NotSaved => "not-saved",
+                    SelfTestVerdict.ConvertedToHwpx => "converted-to-hwpx",
+                    SelfTestVerdict.ConversionObserved => "conversion-observed",
+                    SelfTestVerdict.NotHooked => "not-hooked",
+                    SelfTestVerdict.HookNotReached => "hook-not-reached",
+                    _ => "unknown",
+                },
+                ["hwp"] = plan.HwpPath,
+                ["build"] = plan.BuildLabel,
+                ["reason"] = plan.Reason,
+                ["copy"] = snapshot.CopyPath,
+                ["evidence"] = outcome.EvidencePath,
+                ["note"] = outcome.Message,
+            });
+            return outcome.ExitCode;
+        }
+        catch (HangulAlreadyRunningException error)
+        {
+            InstallDiagnostics.WriteJson(new JsonObject { ["command"] = "self-test", ["status"] = "already-running", ["error"] = error.Message });
+            return 5;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+                                      or SecurityException or TimeoutException or ArgumentException)
+        {
+            InstallDiagnostics.WriteJson(new JsonObject { ["command"] = "self-test", ["status"] = "failed", ["error"] = error.Message });
+            return 5;
+        }
+    }
+}

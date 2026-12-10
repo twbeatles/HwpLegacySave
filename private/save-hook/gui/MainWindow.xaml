@@ -146,6 +146,10 @@
                     </WrapPanel>
                     <TextBlock x:Name="BuildStatus" Foreground="{StaticResource Muted}" Margin="0,10,0,0"
                                TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                    <Button x:Name="ApproveBuildButton" Content="이 빌드에 실험 적용" Click="ApproveBuild_Click"
+                            Style="{StaticResource SmallButton}" Margin="0,8,0,0" HorizontalAlignment="Left"
+                            Visibility="Collapsed"
+                            ToolTip="검증 목록에 없지만 같은 구조인 이 한글 빌드(SHA-256)에만 HWP 저장 고정을 시도합니다. 한글이 다시 업데이트되면 새 빌드는 다시 묻습니다." />
                 </StackPanel>
             </Border>
 
@@ -206,6 +210,9 @@
                 <Button x:Name="ExportButton" Content="HWPX → HWP 변환…" Click="Export_Click"
                         Style="{StaticResource SmallButton}" Margin="0,0,7,7"
                         ToolTip="이미 HWPX로 저장된 문서를 설치된 한글로 새 HWP 파일로 내보냅니다. 한글을 모두 닫은 뒤 사용하세요." />
+                <Button x:Name="SelfTestButton" Content="저장 자가 진단…" Click="SelfTest_Click"
+                        Style="{StaticResource SmallButton}" Margin="0,0,7,7"
+                        ToolTip="고른 .hwp 문서의 복사본을 HWP 저장 고정으로 열어, 저장한 결과가 HWP로 남는지 자동으로 판정합니다. 한컴 업데이트 뒤 한 번 확인하세요." />
                 <Button x:Name="UpdateButton" Content="업데이트 확인" Click="Update_Click"
                         Style="{StaticResource SmallButton}" Margin="0,0,7,7" />
             </WrapPanel>

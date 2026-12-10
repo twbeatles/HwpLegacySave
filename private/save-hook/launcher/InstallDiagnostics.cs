@@ -133,6 +133,20 @@ internal static class InstallDiagnostics
             token.ThrowIfCancellationRequested();
             HwpBuildInfo build = HwpBuildInspector.Inspect(path);
             KnownHwpBuild? known = HwpBuildCatalog.Find(hash);
+            // 구조 판정을 통과한 빌드면 검증 목록 세 곳(온라인 목록 원본·C# 목록·Target.h)에 넣을 줄을 만들어 준다.
+            JsonObject? catalogEntry = null;
+            if (hash is not null && build.HasCompatibleTarget && build.Mvid is Guid mvid && build.TargetToken is int entryToken &&
+                build.AdditionalConversionCallers.Count == 0 && build.AppHostAssemblyPath is null)
+            {
+                var entry = new KnownHwpBuild(hash.ToUpperInvariant(), known?.Product ?? build.ProductName ?? "한글",
+                    build.FileVersion ?? "0.0.0.0", mvid, entryToken);
+                catalogEntry = new JsonObject
+                {
+                    ["source"] = SignedBuildCatalog.FormatEntry(entry),
+                    ["csharp"] = HwpBuildCatalog.FormatCSharpEntry(entry),
+                    ["targetH"] = HwpBuildCatalog.FormatProfilerEntry(entry),
+                };
+            }
             return new JsonObject
             {
                 ["hwp"] = path,
@@ -141,12 +155,18 @@ internal static class InstallDiagnostics
                 ["product"] = known?.Product ?? build.ProductName,
                 ["kind"] = build.Kind.ToString().ToLowerInvariant(),
                 ["x86"] = build.IsX86,
+                ["architecture"] = build.Architecture.ToString().ToLowerInvariant(),
+                ["managed64"] = build.Is64BitManaged,
+                ["appHostAssembly"] = build.AppHostAssemblyPath,
                 ["runtime"] = build.RuntimeVersion,
                 ["mvid"] = build.Mvid?.ToString(),
                 ["targetMethod"] = build.TargetType is string targetType
                     ? $"{targetType}::{HwpBuildInspector.TargetMethodName}"
                     : $"{HwpBuildInspector.TargetTypeNamespace}.{{{string.Join(",", HwpBuildInspector.TargetTypeNames)}}}::{HwpBuildInspector.TargetMethodName}",
                 ["targetToken"] = build.TargetToken is int targetToken ? $"0x{targetToken:X8}" : null,
+                ["targetFoundByScan"] = build.TargetFoundByScan,
+                ["additionalConversionCallers"] = new JsonArray(build.AdditionalConversionCallers
+                    .Select(caller => (JsonNode?)JsonValue.Create(caller)).ToArray()),
                 ["verified"] = known is not null,
                 ["targetCalls"] = new JsonArray(build.TargetCalls.Select(call => (JsonNode?)JsonValue.Create(call)).ToArray()),
                 ["targetSemanticsMatch"] = build.TargetSemanticsMatch,
@@ -155,6 +175,7 @@ internal static class InstallDiagnostics
                 ["reason"] = known is not null ? "build-hash-match" :
                     SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false).Reason,
                 ["error"] = build.Error,
+                ["catalogEntry"] = catalogEntry,
             };
         }
 

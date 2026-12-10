@@ -22,11 +22,27 @@ public interface ITransparentInteraction
     /// </summary>
     (bool Confirmed, string? SelectedPath) ChooseInstallation(IReadOnlyList<string> choices);
 
-    /// <summary>HWP 저장 모드를 적용할 수 없어 일반 모드로 열지 묻는다. true면 일반 모드로 진행.</summary>
-    bool ConfirmNormalMode(string detail);
+    /// <summary>
+    /// HWP 저장 모드를 적용할 수 없어 일반 모드로 열지 묻는다.
+    /// canTryThisBuild가 true면 '이 빌드에 실험 적용' 선택지도 보여 준다.
+    /// </summary>
+    NormalModeChoice ConfirmNormalMode(string detail, bool canTryThisBuild);
 
     /// <summary>이미 실행 중인 한글에 저장 모드 적용이 불확실해도 문서를 열지 묻는다. true면 진행.</summary>
     bool ConfirmUnverifiedRunning(string reason);
+}
+
+/// <summary>일반 모드 확인 대화상자의 응답.</summary>
+public enum NormalModeChoice
+{
+    /// <summary>열지 않는다.</summary>
+    Cancel,
+
+    /// <summary>HWP 저장 고정 없이 연다.</summary>
+    OpenNormal,
+
+    /// <summary>이 빌드(SHA-256)에만 실험 적용을 승인하고 HWP 저장 고정으로 연다.</summary>
+    TryThisBuild,
 }
 
 /// <summary>투명 실행의 최종 결과. GUI는 Notice가 있으면 MessageBox로 보여준다.</summary>
@@ -94,11 +110,32 @@ public static class TransparentRunner
                     "한글 실행 파일(Hwp.exe)을 찾을 수 없습니다.\n한글 HWP 저장 런처(HwpSaveHook.exe)를 먼저 실행해 한글 경로를 지정해 주세요.");
             }
 
+            // 한컴 업데이트로 빌드가 바뀌었는지 기록한다. 바뀌었으면 일반 모드 확인 창에서 함께 알린다.
+            string? previousBuild = await Task.Run(() => ops.ObserveBuild(plan), cancellationToken).ConfigureAwait(false);
+
+            if (ShouldAskNormalMode(useHook, plan))
+            {
+                // 예: 한컴 자동 업데이트로 Hwp.exe 빌드가 바뀐 경우. 조용히 일반 모드로 열면 HWPX로 저장된다.
+                string detail = SaveHookLauncher.DescribePlan(plan);
+                if (previousBuild is not null) detail = LauncherWindowController.DescribeBuildChange(previousBuild, plan) + "\n\n" + detail;
+                NormalModeChoice choice = interaction.ConfirmNormalMode(detail, CanTryThisBuild(plan));
+                if (choice == NormalModeChoice.Cancel) return Ok();
+                if (choice == NormalModeChoice.TryThisBuild)
+                {
+                    LaunchPlan approvedPlan = plan;
+                    plan = await Task.Run(() => ops.ApproveBuild(approvedPlan), cancellationToken).ConfigureAwait(false);
+                    if (!plan.Hooked)
+                    {
+                        return new TransparentResult(1, Title,
+                            "이 빌드에 실험 적용을 승인했지만 HWP 저장 고정을 적용할 수 없습니다.\n" + SaveHookLauncher.DescribePlan(plan));
+                    }
+                }
+            }
+
             // 여러 문서를 함께 열면 다른 런처가 방금 띄운 한글이 아직 프로파일러·ReJIT 기록 전이라 미적용처럼 보인다.
             // 상태 확인은 잠금 밖에서 그 시작 과정이 끝나기를 기다리고, 잠금 안의 재검증이 시작 중을 알리면 다시 확인한다.
             RunningHangulState? approvedUnverifiedState = null;
             string? log = plan.Hooked ? ops.NewRejitLogPath() : null;
-            bool askedNormalMode = false;
             TransparentLaunchResult result;
             for (int attempt = 0; ; attempt++)
             {
@@ -110,17 +147,7 @@ public static class TransparentRunner
                         "선택한 경로와 다른 한글이 실행 중입니다.\n열린 문서를 저장하고 한글을 모두 닫은 뒤 다시 여세요.");
                 }
 
-                if (ShouldAskNormalMode(useHook, plan))
-                {
-                    if (!askedNormalMode)
-                    {
-                        // 예: 한컴 자동 업데이트로 Hwp.exe 빌드가 바뀐 경우. 조용히 일반 모드로 열면 HWPX로 저장된다.
-                        bool proceed = interaction.ConfirmNormalMode(SaveHookLauncher.DescribePlan(plan));
-                        if (!proceed) return Ok();
-                        askedNormalMode = true;
-                    }
-                }
-                else if (ShouldAskUnverified(plan, running, approvedUnverifiedState))
+                if (ShouldAskUnverified(plan, running, approvedUnverifiedState))
                 {
                     bool proceed = interaction.ConfirmUnverifiedRunning(UnverifiedReason(running));
                     if (!proceed) return Ok();
@@ -128,9 +155,10 @@ public static class TransparentRunner
                 }
 
                 RunningHangulState? approved = approvedUnverifiedState;
+                LaunchPlan launchPlan = plan;
                 try
                 {
-                    result = await Task.Run(() => ops.Launch(baseDirectory, plan, forwardedArgs, log, approved),
+                    result = await Task.Run(() => ops.Launch(baseDirectory, launchPlan, forwardedArgs, log, approved),
                         cancellationToken).ConfigureAwait(false);
                     break;
                 }
@@ -145,6 +173,10 @@ public static class TransparentRunner
                 if (log is not null)
                 {
                     RejitStatus status = await ops.WaitRejitAsync(result.Process, log, plan.TargetToken, cancellationToken).ConfigureAwait(false);
+                    if (status == RejitStatus.ConversionObserved)
+                    {
+                        return new TransparentResult(5, Title, LauncherWindowController.ConversionObservedMessage);
+                    }
                     if (status is RejitStatus.NotObserved or RejitStatus.ProcessExited or RejitStatus.Failed)
                     {
                         // 문서를 넘겨받은 기존 창이 아직 시작 중일 수 있다.
@@ -180,6 +212,13 @@ public static class TransparentRunner
     /// <remarks>강제 변환 코드가 없는 빌드는 일반 실행해도 HWPX로 바뀌지 않으므로 묻지 않는다.</remarks>
     public static bool ShouldAskNormalMode(bool useHook, LaunchPlan plan) =>
         useHook && !plan.Hooked && plan.Reason != SaveHookLauncher.NoForcedHwpxReason;
+
+    /// <summary>
+    /// 일반 모드 확인 창에 '이 빌드에 실험 적용'을 보여 줄지. 구조 판정은 통과했지만 실험 적용 동의만 없는 빌드다.
+    /// </summary>
+    public static bool CanTryThisBuild(LaunchPlan plan) =>
+        !plan.Hooked && plan.Reason == SaveHookLauncher.CompatibleNeedsOptInReason &&
+        SaveHookSettings.IsSha256Hex(plan.ActualSha256);
 
     /// <summary>이미 실행 중인 한글의 상태가 불확실해 확인이 필요하면 true.</summary>
     public static bool ShouldAskUnverified(LaunchPlan plan, RunningHangulState running,
@@ -237,6 +276,12 @@ internal sealed record TransparentOperations(
     Func<bool> HasPathPreference,
     Func<string, LaunchPlan, string[], string?, RunningHangulState?, TransparentLaunchResult> Launch)
 {
+    /// <summary>빌드 변경을 기록하고, 바뀌었으면 이전 빌드 이름을 돌려준다. 기본은 기록하지 않는다(테스트).</summary>
+    public Func<LaunchPlan, string?> ObserveBuild { get; init; } = _ => null;
+
+    /// <summary>이 빌드를 승인하고 같은 경로의 실행 계획을 다시 만든다. 기본은 계획을 그대로 돌려준다(테스트).</summary>
+    public Func<LaunchPlan, LaunchPlan> ApproveBuild { get; init; } = plan => plan;
+
     private const string ChoiceMutexName = @"Local\HwpSaveHook.InstallChoice";
 
     /// <summary>
@@ -271,8 +316,7 @@ internal sealed record TransparentOperations(
             inspect.ThrowIfCancellationRequested();
             if (path.Path is null) return new TransparentLaunchResolution(null, false, path.Discovered, path.Choices);
             bool enabled = SaveHookSettings.ReadHookEnabled();
-            LaunchPlan resolved = SaveHookLauncher.CreatePlan(path.Path, SaveHookLauncher.DefaultProfilerPath,
-                SaveHookLauncher.ProfilerClsid, ClrKind.NetFramework, SaveHookLauncher.DefaultExpectedSha256,
+            LaunchPlan resolved = SaveHookLauncher.CreateUserPlan(path.Path,
                 forceRunWithoutHook: !enabled, allowCompatible: SaveHookSettings.ReadCompatibleEnabled());
             return new TransparentLaunchResolution(resolved, enabled, path.Discovered, path.Choices);
         }, TransparentRunner.ResolveTimeout, outer),
@@ -293,7 +337,29 @@ internal sealed record TransparentOperations(
         WithChoiceLock: action => RunWithChoiceLock(action),
         HasPathPreference: ReadPathPreference,
         Launch: (baseDirectory, plan, arguments, log, approved) => UpdateTransaction.UseRuntimeFiles(baseDirectory,
-            () => SaveHookLauncher.LaunchTransparent(plan, arguments, log, approved)));
+            () => SaveHookLauncher.LaunchTransparent(plan, arguments, log, approved)))
+    {
+        ObserveBuild = ObserveBuildDefault,
+        ApproveBuild = ApproveBuildDefault,
+    };
+
+    internal static string? ObserveBuildDefault(LaunchPlan plan)
+    {
+        if (plan.ActualSha256 is not string sha) return null;
+        try { return SaveHookSettings.ObserveBuild(plan.HwpPath, sha, plan.BuildLabel); }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return null; // 기록은 안내용이다. 실패해도 문서는 연다.
+        }
+    }
+
+    internal static LaunchPlan ApproveBuildDefault(LaunchPlan plan)
+    {
+        if (plan.ActualSha256 is not string sha) return plan;
+        SaveHookSettings.ApproveBuild(sha);
+        return SaveHookLauncher.CreateUserPlan(plan.HwpPath, forceRunWithoutHook: false,
+            allowCompatible: SaveHookSettings.ReadCompatibleEnabled());
+    }
 }
 
 /// <summary>설치 경로 확인 결과. Choices가 비어 있지 않으면 사용자가 직접 고른다.</summary>

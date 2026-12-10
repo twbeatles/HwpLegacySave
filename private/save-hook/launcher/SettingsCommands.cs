@@ -37,10 +37,12 @@ internal static class SettingsCommands
         "       hwp-save-hook compatible on|off\n" +
         "       hwp-save-hook verify FILE\n" +
         "       hwp-save-hook shortcut create|remove [--launcher HwpSaveHook.exe] [--shortcut FILE.lnk]\n" +
-        "       hwp-save-hook associate on|off [--launcher HwpSaveHook.exe]";
+        "       hwp-save-hook associate on|off [--launcher HwpSaveHook.exe]\n" +
+        "       hwp-save-hook approve-build|revoke-build SHA256|--hwp Hwp.exe";
 
     public static bool Handles(string command) =>
-        command is "status" or "mode" or "compatible" or "verify" or "shortcut" or "associate";
+        command is "status" or "mode" or "compatible" or "verify" or "shortcut" or "associate"
+            or "approve-build" or "revoke-build";
 
     public static int Run(string command, string[] args)
     {
@@ -67,6 +69,7 @@ internal static class SettingsCommands
                 "verify" => Verify(args),
                 "shortcut" => Shortcut(args),
                 "associate" => Associate(args, settings, classesPrefix),
+                "approve-build" or "revoke-build" => BuildApproval(command, args, settings),
                 _ => UsageError(),
             };
         }
@@ -183,6 +186,18 @@ internal static class SettingsCommands
             output["modeError"] = error.Message;
         }
         output["compatible"] = SaveHookSettings.ReadCompatibleEnabled(settings) ? "on" : "off";
+        var approved = new JsonArray();
+        foreach (string sha in SaveHookSettings.ReadApprovedBuilds(settings)) approved.Add(sha);
+        output["approvedBuilds"] = approved;
+        BuildCatalog? catalog = SignedBuildCatalog.LoadCached(settings);
+        output["buildCatalog"] = catalog is null
+            ? null
+            : new JsonObject
+            {
+                ["issuedAt"] = catalog.IssuedAt.ToString("o"),
+                ["expiresAt"] = catalog.ExpiresAt.ToString("o"),
+                ["builds"] = catalog.Builds.Count,
+            };
         if (useHook is bool hook) output["modeNote"] = LauncherWindowController.DescribeSaveMode(hook, plan: null);
 
         try
@@ -207,6 +222,43 @@ internal static class SettingsCommands
         output["associationNote"] = LauncherWindowController.DescribeAssociation(association, optedIn, useHook ?? false,
             association == IntegrationStatus.OtherDefaultApp ? WindowsIntegration.DescribeDefaultHwpApp() : null);
         InstallDiagnostics.WriteJson(output);
+        return 0;
+    }
+
+    /// <summary>
+    /// GUI [이 빌드에 실험 적용]과 같은 빌드별 승인. 구조 판정을 통과한 빌드만 실제로 후킹되며,
+    /// 승인 자체는 SHA-256만 기록한다(한글이 다시 업데이트되면 새 빌드는 다시 승인해야 한다).
+    /// </summary>
+    private static int BuildApproval(string command, string[] args, string? settings)
+    {
+        string? sha = args switch
+        {
+            ["--hwp", string path] when !string.IsNullOrWhiteSpace(path) && !path.StartsWith("--", StringComparison.Ordinal) =>
+                SaveHookLauncher.TryHashFile(path) ?? throw new IOException($"Hwp.exe를 읽을 수 없습니다: {path}"),
+            [string value] when SaveHookSettings.IsSha256Hex(value) => value.ToUpperInvariant(),
+            _ => null,
+        };
+        if (sha is null) return UsageError($"Usage: hwp-save-hook {command} SHA256|--hwp Hwp.exe");
+
+        bool approve = command == "approve-build";
+        bool changed;
+        if (approve)
+        {
+            changed = !SaveHookSettings.IsBuildApproved(sha, settings);
+            SaveHookSettings.ApproveBuild(sha, settings);
+        }
+        else
+        {
+            changed = SaveHookSettings.RevokeBuild(sha, settings);
+        }
+        InstallDiagnostics.WriteJson(new JsonObject
+        {
+            ["command"] = command,
+            ["status"] = approve ? "approved" : changed ? "revoked" : "not-approved",
+            ["sha256"] = sha,
+            ["changed"] = changed,
+            ["settingsDirectory"] = settings ?? SaveHookSettings.DefaultSettingsDirectory,
+        });
         return 0;
     }
 
