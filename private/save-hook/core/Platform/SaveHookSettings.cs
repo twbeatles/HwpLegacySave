@@ -47,6 +47,12 @@ public static class SaveHookSettings
     /// <summary>
     /// 설정 파일을 읽는다. 다른 런처 창이 같은 파일을 원자적으로 교체하는 순간에는 공유 위반이 날 수 있어
     /// 잠시 기다렸다 다시 읽는다. 공유 위반 때문에 HWP 저장 모드가 꺼진 것으로 잘못 판정되지 않게 한다.
+    /// <para>
+    /// 삭제 공유(<see cref="FileShare.Delete"/>)까지 열어 둔다. <see cref="File.ReadAllText(string)"/>는 이를 열어 두지 않아,
+    /// 읽는 동안 <see cref="WriteSettingAtomic"/>의 ReplaceFileW가 기존 파일을 치우지 못하고 공유 위반(32)·1175로 실패했다.
+    /// 읽기와 쓰기가 계속 겹치면 양쪽 재시도가 모두 바닥나 간헐적으로 실패했다(동시성 테스트에서 약 2%).
+    /// 삭제 공유를 열면 읽는 쪽은 이미 연 이전 내용을 끝까지 읽고, 쓰는 쪽은 막히지 않는다.
+    /// </para>
     /// </summary>
     internal static string ReadSettingText(string path)
     {
@@ -54,7 +60,8 @@ public static class SaveHookSettings
         {
             try
             {
-                return File.ReadAllText(path);
+                using var reader = new StreamReader(OpenSettingForRead(path));
+                return reader.ReadToEnd();
             }
             catch (IOException error) when (attempt < 4 && error is not FileNotFoundException and not DirectoryNotFoundException)
             {
@@ -62,6 +69,10 @@ public static class SaveHookSettings
             }
         }
     }
+
+    /// <summary>설정 파일을 읽기용으로 연다. 열려 있는 동안에도 <see cref="WriteSettingAtomic"/>가 파일을 교체할 수 있다.</summary>
+    internal static FileStream OpenSettingForRead(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
     public static void WriteHookEnabled(bool enabled, string? settingsDirectory = null) =>
         WriteSettingAtomic(GetModeFilePath(settingsDirectory), enabled ? "on" : "off", settingsDirectory);

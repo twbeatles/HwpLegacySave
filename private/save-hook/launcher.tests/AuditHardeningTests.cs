@@ -131,10 +131,36 @@ internal static class AuditHardeningTests
             }
             h.Check("settings atomic: ReplaceFileW transient Win32 codes (1175-1177) are retried", detectsReplaceErrors);
 
+            // 간헐 실패의 원인(읽는 쪽이 삭제 공유를 열지 않아 교체가 막힘)을 결정적으로 고정한다.
+            string heldDir = h.NewTempDir();
+            try
+            {
+                SaveHookSettings.WriteHookEnabled(true, heldDir);
+                string modeFile = SaveHookSettings.GetModeFilePath(heldDir);
+                bool replacedWhileReading, oldContentKept;
+                using (var reader = new StreamReader(SaveHookSettings.OpenSettingForRead(modeFile)))
+                {
+                    try
+                    {
+                        SaveHookSettings.WriteHookEnabled(false, heldDir);
+                        replacedWhileReading = true;
+                    }
+                    catch (Exception) { replacedWhileReading = false; }
+                    oldContentKept = reader.ReadToEnd().Trim() == "on";
+                }
+                h.Check("settings atomic: a writer replaces the file while a reader still has it open",
+                    replacedWhileReading && oldContentKept && !SaveHookSettings.ReadHookEnabled(heldDir));
+            }
+            finally
+            {
+                try { Directory.Delete(heldDir, recursive: true); } catch { /* best effort */ }
+            }
+
             string dir = h.NewTempDir();
             try
             {
-                bool failed = false;
+                // 실패하면 무엇이 실패했는지 남긴다(예외를 삼키면 간헐 실패의 원인을 알 수 없었다).
+                var errors = new System.Collections.Concurrent.ConcurrentQueue<string>();
                 var workers = new Task[6];
                 for (int w = 0; w < workers.Length; w++)
                 {
@@ -149,14 +175,16 @@ internal static class AuditHardeningTests
                                 else _ = SaveHookSettings.ReadHookEnabled(dir);
                             }
                         }
-                        catch (Exception)
+                        catch (Exception error)
                         {
-                            failed = true;
+                            Exception root = error.InnerException ?? error;
+                            errors.Enqueue($"{(workerId % 2 == 0 ? "writer" : "reader")}: {root.GetType().Name} 0x{root.HResult:X8} {root.Message}");
                         }
                     });
                 }
                 await Task.WhenAll(workers);
-                h.Check("settings atomic: concurrent readers and writers succeed without sharing/access failures", !failed);
+                foreach (string error in errors) Console.WriteLine($"        {error}");
+                h.Check("settings atomic: concurrent readers and writers succeed without sharing/access failures", errors.IsEmpty);
             }
             finally
             {
