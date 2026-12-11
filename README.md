@@ -223,7 +223,7 @@ HwpLegacySave/
 │   ├── core/         # 한글 자동 감지, 안전 검사 및 프로세스 실행 제어 엔진
 │   │   ├── Inspection/ # 빌드 판별(HwpBuildInspector), 파일 형식 판별(SavedFileInspector), 동일 파일 판정(FileIdentity)
 │   │   ├── Discovery/  # 설치 탐색(HwpInstallations), 실행 중 프로세스 감시(HangulProcesses)
-│   │   ├── Execution/  # 실행 계획(SaveHookLauncher), 투명 실행(TransparentRunner), 창 상태(LauncherWindowController), 내보내기(HwpxExport), ReJIT 상태(RejitStatus)
+│   │   ├── Execution/  # 실행 계획(SaveHookLauncher), 투명 실행(TransparentRunner), 창 상태(LauncherWindowController), 내보내기(HwpxExport), ReJIT 상태(RejitStatus), 자가 진단(SaveSelfTest)
 │   │   ├── Platform/   # 바로가기·연동(WindowsIntegration), 설정(SaveHookSettings)
 │   │   └── Update/     # 업데이트 설치·매니페스트·트랜잭션(UpdateInstaller/Manifest/Transaction), 서명된 검증 빌드 목록(SignedBuildCatalog)
 │   ├── launcher/     # 자동화 및 개발 검증용 CLI 도구(LauncherCli·InstallDiagnostics·ExportCommand·UpdateCommands)

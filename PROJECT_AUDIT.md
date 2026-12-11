@@ -329,3 +329,26 @@ GitHub raw(`latest.json`, `verified-builds.json`), GitHub Releases(ZIP), 설치�
 
 - GUI 실화면 확인, 실제 한글로 자가 진단·더블클릭 실행. [MANUAL-VERIFICATION.md](docs/MANUAL-VERIFICATION.md)에 추가한 행으로 수동 확인한다.
 - 버전 올림과 릴리스 게시.
+
+---
+
+## 11. 후속 감사 및 `v1.7.1` 조치 (2026-12-11)
+
+`origin/main` @ `f58e848` 기준으로 런타임 안정성·CLI 일관성·문서 정합성을 추가 점검해 아래 항목을 확인하고 `v1.7.1`에 반영했다.
+
+### 추가 확인 및 조치 내역
+
+| 항목 | 심각도·신뢰도 | 내용 및 조치 |
+|---|---|---|
+| `associate on` 비한글 기본 앱 부분 래핑 및 격리 테스트 실패 | High / Confirmed | PC의 `.hwp` 기본 앱(`UserChoice`/`UserChoiceLatest`)이 타 앱(예: `hop-desktop.exe`)이지만 `.hwpx` 등에 한글 ProgId가 남아 있을 때, [WindowsIntegration.cs](private/save-hook/core/Platform/WindowsIntegration.cs) `EnableAssociationCore`가 거부하지 않고 `.hwpx` 등만 감싸 `assoc-backup.txt`를 만들던 반면 `GetFileAssociationStatus`는 `.hwp`만 조회해 `OtherDefaultApp`/`Disabled`를 반환해 모순되었다(타 앱 PC에서 `CliTests` 격리 연동 2건 실패). `ShouldRejectAssociationForNonHangulDefault` 가드를 추가해 `.hwp` 기본 앱이 한글이 아니면 일관되게 거부하도록 수정했다. |
+| CLI `self-test` `--profiler` 옵션 부재 | Medium / Confirmed | [SelfTestCommand.cs](private/save-hook/launcher/SelfTestCommand.cs)에 `--profiler DLL` 옵션이 없고 CLI 빌드 출력 폴더에는 `profiler\HwpSaveHookProfiler.dll`이 없어 CLI 단독 자가 진단이 항상 `profiler-missing`(`not-hooked`, 종료 코드 5)으로 실패했다. `--profiler` 옵션을 추가해 `CreateUserPlan`에 전달하도록 수정했다. |
+| CLI `list`·`inspect` 온라인 목록 및 설정 경로 미반영 | Low / Confirmed | [InstallDiagnostics.cs](private/save-hook/launcher/InstallDiagnostics.cs)의 `list`와 `inspect`가 `HWPSAVEHOOK_SETTINGS_DIR`과 서명된 온라인 검증 빌드 목록(`SignedBuildCatalog`)을 반영하지 않아 `plan`과 `reason`이 달라질 수 있었다. 두 명령 모두 격리 설정 경로와 온라인 검증 목록(`distributedCatalog`)을 반영하도록 보강했다. |
+| 문서·주석 동기화 | Low / Confirmed | [docs/BUILD.md](docs/BUILD.md)(`list`·`self-test --profiler`·`associate` 비한글 기본 앱 거부 안내), [docs/VERSION-COMPATIBILITY.md](docs/VERSION-COMPATIBILITY.md)(`[HWPX → HWP 변환…]` 버튼명 일치), [README.md](README.md) 및 [private/save-hook/README.md](private/save-hook/README.md)(`SaveSelfTest`·`SignedBuildCatalog`·x64 프로파일러 표기), [Program.cs](private/save-hook/launcher/Program.cs) 상단 사용법 주석을 코드와 일치시켰다. |
+| 버전 올림 및 회귀 테스트 | — | [Directory.Build.props](private/save-hook/Directory.Build.props) 버전을 `1.7.1`로 올리고, [AuditHardeningTests.cs](private/save-hook/launcher.tests/AuditHardeningTests.cs)(비한글 기본 앱 거부 판정)와 [CliTests.cs](private/save-hook/launcher.tests/CliTests.cs)(`self-test --profiler` 파싱·사전 거부, `list`의 `HWPSAVEHOOK_SETTINGS_DIR` 반영)에 회귀 테스트 4건을 추가했다. |
+
+### `v1.7.1` 검증
+
+| 명령 | 결과 |
+|---|---|
+| `powershell.exe -NoProfile -File .\Build-Local.ps1` | 종료 코드 0 (x86·x64 프로파일러 빌드·프로브, `HwpSaveHook.exe` `1.7.1` 게시·`--smoke`, CLI 빌드 0경고·0오류 통과) |
+| 빌드 스크립트의 런처 테스트 | **507/507 passed, 0 failed, 4 skipped** (미설치 한글 3건 + 비한글 기본 앱 PC 격리 연동 on/off 1건) |

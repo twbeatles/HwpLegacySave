@@ -295,6 +295,24 @@ internal static class CliTests
                 h.Check("CLI approve-build: a non-hash argument is a usage error", badApprove.Code == 2);
                 var selfTestUsage = await RunCliEnv(settingsEnv, "self-test", "--hwp", hashed);
                 h.Check("CLI self-test: --file is required", selfTestUsage.Code == 2);
+                string selfTestWork = Path.Combine(settingsDir, "self-test-work");
+                string dummyProfiler = Path.Combine(settingsDir, "dummy-profiler.dll");
+                string selfTestHwp = Path.Combine(settingsDir, "self-test-bin", "Hwp.exe");
+                Directory.CreateDirectory(Path.GetDirectoryName(selfTestHwp)!);
+                File.Copy(Environment.ProcessPath!, selfTestHwp);
+                File.WriteAllBytes(dummyProfiler, [0x4D, 0x5A]);
+                var selfTestNotHooked = await RunCliEnv(settingsEnv, "self-test", "--file", hashed, "--hwp", selfTestHwp,
+                    "--profiler", dummyProfiler, "--work-dir", selfTestWork);
+                h.Check("CLI self-test: accepts --profiler and refuses unhookable build before copying document",
+                    selfTestNotHooked.Code == 5 && selfTestNotHooked.Output.Contains("\"status\": \"not-hooked\"") &&
+                    !selfTestNotHooked.Output.Contains("profiler-missing") && !Directory.Exists(selfTestWork));
+                var badSelfTestProfiler = await RunCliEnv(settingsEnv, "self-test", "--file", hashed, "--profiler");
+                h.Check("CLI self-test: rejects missing value for --profiler", badSelfTestProfiler.Code == 2);
+
+                SaveHookSettings.WriteSelectedPath(hashed, settingsDir);
+                var isolatedList = await RunCliEnv(settingsEnv, "list");
+                h.Check("CLI list: reads configuredPath from HWPSAVEHOOK_SETTINGS_DIR",
+                    (isolatedList.Code is 0 or 3) && isolatedList.Output.Contains("\"configuredPath\":"));
 
                 string notHangul = Path.Combine(settingsDir, "plain.hwp");
                 File.WriteAllText(notHangul, "not a Hangul document");

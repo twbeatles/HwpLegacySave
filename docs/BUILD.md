@@ -91,7 +91,7 @@ dotnet run --project private/save-hook/launcher -- plan --clr netfx --profiler p
 
 `plan`과 `launch`는 `--hwp`가 없으면 CLI의 자동 탐지를 사용합니다. GUI에서 저장한 선택을 재현하려면 `list`로 그 경로를 확인하고 `--hwp PATH`로 명시하세요. 검증되지 않은 빌드에 시도하려면 `--allow-compatible`을 붙입니다. 계획 JSON의 `build`, `targetMode`, `targetToken`으로 판정 결과를 확인할 수 있습니다.
 
-`list`는 찾은 설치본, 자동 선택 결과, 직접 지정한 경로와 유효 여부, 검증·호환 여부, 오토메이션 등록 경로를 JSON으로 출력합니다. `inspect --hwp PATH`에는 `Hwp.exe`, 한글 바로가기 또는 실행 파일이 하나인 설치 폴더를 넘길 수 있습니다. `targetCalls`와 `targetSemanticsMatch`가 IL 지문 결과입니다. `architecture`, `targetFoundByScan`(목록 밖 타입에서 찾음), `additionalConversionCallers`(다른 HWPX 경로 생성 메서드), `appHostAssembly`(.NET apphost)는 한컴 업데이트로 구조가 바뀌었는지 보여 줍니다. 구조 판정을 통과한 빌드면 `catalogEntry`에 검증 목록 세 곳(`updates/verified-builds.txt`·`HwpBuildCatalog.Verified`·`Target.h`)에 넣을 줄이 나옵니다. 두 명령 모두 한글을 실행하지 않습니다.
+`list`는 찾은 설치본, 자동 선택 결과, 직접 지정한 경로와 유효 여부, 검증·온라인 목록 일치(`distributedCatalog`)·호환 여부, 오토메이션 등록 경로를 JSON으로 출력합니다(`HWPSAVEHOOK_SETTINGS_DIR` 반영). `inspect --hwp PATH`에는 `Hwp.exe`, 한글 바로가기 또는 실행 파일이 하나인 설치 폴더를 넘길 수 있습니다. `targetCalls`와 `targetSemanticsMatch`가 IL 지문 결과입니다. `architecture`, `targetFoundByScan`(목록 밖 타입에서 찾음), `additionalConversionCallers`(다른 HWPX 경로 생성 메서드), `appHostAssembly`(.NET apphost)는 한컴 업데이트로 구조가 바뀌었는지 보여 줍니다. 구조 판정을 통과한 빌드면 `catalogEntry`에 검증 목록 세 곳(`updates/verified-builds.txt`·`HwpBuildCatalog.Verified`·`Target.h`)에 넣을 줄이 나옵니다. 두 명령 모두 한글을 실행하지 않습니다.
 
 `list`는 20초, `inspect`는 8초 안에 설치 경로 확인과 파일 검사를 기다립니다. 시간이 지나거나 파일을 읽지 못하면 `inspection-failed`와 종료 코드 5를 반환합니다.
 
@@ -125,7 +125,7 @@ GUI의 스위치·버튼마다 대응하는 CLI 명령이 있습니다. 환경�
 | 바탕화면 아이콘 [만들기]/[삭제] | `shortcut create\|remove [--launcher HwpSaveHook.exe] [--shortcut FILE.lnk]` |
 | 한글 문서 더블클릭에도 적용 | `associate on\|off [--launcher HwpSaveHook.exe]` |
 | [이 빌드에 실험 적용] / [이 빌드의 실험 적용 취소] | `approve-build SHA256\|--hwp Hwp.exe`, `revoke-build SHA256\|--hwp Hwp.exe` |
-| [저장 자가 진단…] | `self-test --file DOC.hwp [--hwp PATH] [--work-dir DIR] [--allow-compatible]` |
+| [저장 자가 진단…] | `self-test --file DOC.hwp [--hwp PATH] [--profiler DLL] [--work-dir DIR] [--allow-compatible]` (CLI 출력 폴더에는 프로파일러가 없으므로 보통 `--profiler`로 `HwpSaveHookProfiler.dll`을 지정) |
 | 화면 전체 상태 | `status [--launcher HwpSaveHook.exe]` (`approvedBuilds`, `buildCatalog` 포함) |
 
 자가 진단은 적용할 수 없는 빌드이거나 한글이 이미 실행 중이면 사본을 만들기 전에 종료 코드 5를 반환합니다. 통과하면 종료 코드 0을 반환하고 사본 정리를 시도합니다. 저장하지 않으면 3, HWPX 변환이 확인되면 4, 고정이 실행되지 않았거나 판정할 수 없으면 5를 반환합니다. JSON의 `copy`는 사본이 남아 있을 때 경로를 담습니다. 기본 작업 경로는 `%LOCALAPPDATA%\HwpSaveHook\self-test`이며 `--work-dir`로 바꿀 수 있습니다. 다음 자가 진단은 같은 작업 경로에서 14일이 지난 진단 산출물을 정리합니다. 다른 파일이나 하위 폴더가 있는 작업 폴더와 이번에 원본으로 고른 파일의 폴더는 보존합니다.
@@ -138,7 +138,7 @@ GUI와 다른 점:
 - `shortcut create`의 아이콘은 런처 아이콘입니다. GUI는 선택한 한글의 `Hwp.exe` 아이콘을 씁니다.
 - `--shortcut`을 생략하면 실제 바탕화면의 바로가기를 만들거나 지웁니다.
 
-`HWPSAVEHOOK_SETTINGS_DIR`(절대 경로)는 **설정 파일**(모드·호환·경로·연동 되돌리기 정보)만 다른 폴더로 옮깁니다. 더블클릭 연동은 실제 `HKCU\Software\Classes`를 바꾸므로, 테스트·자동화에서 `associate`를 격리하려면 `HWPSAVEHOOK_CLASSES_PREFIX`(HKCU 기준 상대 키, 예: `Software\HwpSaveHookTest\Classes`)를 함께 지정합니다. 둘 중 하나만 지정한 `associate`는 입력 오류(2)로 거부합니다. 되돌리기 정보와 레지스트리가 서로 다른 곳에 있으면 GUI의 자동 복구가 해제를 되돌리거나 원래 열기 명령 백업을 잃기 때문입니다. `HWPSAVEHOOK_CLASSES_PREFIX`는 `Software\Classes`와 그 하위를 가리킬 수 없습니다. 설정·레지스트리 쓰기 실패는 `{"status": "failed"}`와 종료 코드 5입니다.
+`HWPSAVEHOOK_SETTINGS_DIR`(절대 경로)는 **설정 파일**(모드·호환·경로·연동 되돌리기 정보)만 다른 폴더로 옮깁니다. 더블클릭 연동은 실제 `HKCU\Software\Classes`를 바꾸므로, 테스트·자동화에서 `associate`를 격리하려면 `HWPSAVEHOOK_CLASSES_PREFIX`(HKCU 기준 상대 키, 예: `Software\HwpSaveHookTest\Classes`)를 함께 지정합니다. 둘 중 하나만 지정한 `associate`는 입력 오류(2)로 거부합니다. 되돌리기 정보와 레지스트리가 서로 다른 곳에 있으면 GUI의 자동 복구가 해제를 되돌리거나 원래 열기 명령 백업을 잃기 때문입니다. `HWPSAVEHOOK_CLASSES_PREFIX`는 `Software\Classes`와 그 하위를 가리킬 수 없습니다. 단, 연결 대상 ProgId 판정은 현재 PC의 `.hwp` 기본 앱과 한글 ProgId 등록을 기준으로 하므로, `.hwp` 기본 앱이 한글이 아닌 다른 앱으로 지정된 PC에서는 `associate on`이 거부(5)됩니다. 설정·레지스트리 쓰기 실패는 `{"status": "failed"}`와 종료 코드 5입니다.
 
 ```powershell
 dotnet run --project private/save-hook/launcher -- status --launcher C:\Tools\HwpSaveHook\HwpSaveHook.exe

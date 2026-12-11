@@ -257,5 +257,11 @@ internal static class AuditHardeningTests
                 try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
             }
         }
+
+        // .hwp 기본 앱이 비한글일 때 부분 래핑(.hwpx 등)을 거부하는지 확인한다.
+        h.Check("assoc policy: rejects enabling when .hwp is mapped to a non-Hangul app",
+            WindowsIntegration.ShouldRejectAssociationForNonHangulDefault(hasExistingMapping: true, resolvedProgIdIsHangul: false) &&
+            !WindowsIntegration.ShouldRejectAssociationForNonHangulDefault(hasExistingMapping: true, resolvedProgIdIsHangul: true) &&
+            !WindowsIntegration.ShouldRejectAssociationForNonHangulDefault(hasExistingMapping: false, resolvedProgIdIsHangul: false));
     }
 }

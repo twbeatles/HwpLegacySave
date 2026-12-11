@@ -33,6 +33,9 @@ using HwpSaveHook.Launcher.Update;
 //   hwp-save-hook verify FILE                 GUI의 [저장 파일 형식 확인] (0: HWP, 4: HWPX, 3: 판별 불가)
 //   hwp-save-hook shortcut create|remove      GUI의 바탕화면 아이콘 [만들기]/[삭제]
 //   hwp-save-hook associate on|off            GUI의 '한글 문서 더블클릭에도 적용' 스위치
+//   hwp-save-hook approve-build|revoke-build SHA256|--hwp Hwp.exe   빌드별 실험 적용 승인·취소
+//   hwp-save-hook self-test --file DOC.hwp [--hwp PATH] [--profiler DLL] [--work-dir DIR] [--allow-compatible]  저장 자가 진단
+//   hwp-save-hook builds-sign|builds-verify|builds-refresh          서명된 온라인 검증 빌드 목록 관리
 //   (설정 파일 폴더는 HWPSAVEHOOK_SETTINGS_DIR로 바꾼다. associate를 격리하려면 HWPSAVEHOOK_CLASSES_PREFIX도 함께 지정.
 //    연동·바로가기는 --launcher로 배포 폴더의 HwpSaveHook.exe를 지정)
 //   hwp-save-hook update-keygen --private-key-out FILE   업데이트 서명 키 생성(공개키 출력)

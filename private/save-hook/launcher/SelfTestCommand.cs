@@ -16,11 +16,11 @@ using HwpSaveHook.Launcher.Platform;
 internal static class SelfTestCommand
 {
     internal const string Usage =
-        "       hwp-save-hook self-test --file DOCUMENT.hwp [--hwp PATH] [--work-dir DIR] [--allow-compatible]";
+        "       hwp-save-hook self-test --file DOCUMENT.hwp [--hwp PATH] [--profiler DLL] [--work-dir DIR] [--allow-compatible]";
 
     public static int Run(string[] args)
     {
-        string? file = null, hwp = null, workDir = null;
+        string? file = null, hwp = null, profiler = null, workDir = null;
         bool allowCompatible = false;
         for (int i = 0; i < args.Length; i++)
         {
@@ -29,7 +29,7 @@ internal static class SelfTestCommand
                 allowCompatible = true;
                 continue;
             }
-            if (args[i] is not ("--file" or "--hwp" or "--work-dir") || i + 1 == args.Length ||
+            if (args[i] is not ("--file" or "--hwp" or "--profiler" or "--work-dir") || i + 1 == args.Length ||
                 string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].StartsWith("--", StringComparison.Ordinal))
             {
                 Console.Error.WriteLine("Usage:\n" + Usage);
@@ -40,6 +40,7 @@ internal static class SelfTestCommand
             {
                 case "--file": file = value; break;
                 case "--hwp": hwp = value; break;
+                case "--profiler": profiler = value; break;
                 default: workDir = value; break;
             }
         }
@@ -58,7 +59,7 @@ internal static class SelfTestCommand
                 string? path = HwpInstallations.FindPreferred(hwp, token);
                 token.ThrowIfCancellationRequested();
                 return path is null ? null : SaveHookLauncher.CreateUserPlan(path, forceRunWithoutHook: false,
-                    allowCompatible: compatible, settingsDirectory: settings);
+                    allowCompatible: compatible, profilerDllPath: profiler, settingsDirectory: settings);
             }).GetAwaiter().GetResult();
             if (plan is null)
             {

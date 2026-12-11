@@ -448,6 +448,10 @@ public static class WindowsIntegration
             return true;
         });
 
+    /// <summary>.hwp 기본 앱이 한글이 아닌 다른 앱으로 매핑돼 있으면 부분 래핑(.hwpx 등)을 막고 연동을 거부한다.</summary>
+    internal static bool ShouldRejectAssociationForNonHangulDefault(bool hasExistingMapping, bool resolvedProgIdIsHangul) =>
+        hasExistingMapping && !resolvedProgIdIsHangul;
+
     private static void EnableAssociationCore(string launcherExePath, string? settingsDirectory,
         string? classesSubKeyPrefix, string? customProgId, bool? hasExistingSystemMapping,
         IReadOnlyList<string>? repairTargets = null)
@@ -467,15 +471,15 @@ public static class WindowsIntegration
         }
         else
         {
+            if (ShouldRejectAssociationForNonHangulDefault(hasMapping, IsHangulProgId(resolvedProgId)))
+            {
+                throw new InvalidOperationException(
+                    $".hwp 문서가 한글이 아닌 다른 앱({DescribeDefaultHwpApp() ?? resolvedProgId})에 연결돼 있어 더블클릭 연동을 켤 수 없습니다. " +
+                    "Windows 설정 > 앱 > 기본 앱에서 .hwp를 한글로 지정한 뒤 다시 켜 주세요.");
+            }
             progIds.AddRange(FindHangulProgIds());
             if (progIds.Count == 0)
             {
-                if (hasMapping)
-                {
-                    throw new InvalidOperationException(
-                        $".hwp 문서가 한글이 아닌 다른 앱({DescribeDefaultHwpApp() ?? resolvedProgId})에 연결돼 있고 한글 문서 연결을 찾지 못했습니다. " +
-                        "Windows 설정 > 기본 앱에서 .hwp를 한글로 지정한 뒤 다시 켜 주세요.");
-                }
                 progIds.Add(resolvedProgId);
             }
         }

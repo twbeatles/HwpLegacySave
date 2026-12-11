@@ -26,9 +26,16 @@ internal static class InstallDiagnostics
         /// <summary>이 PC에서 찾은 한글 설치본을 모두 나열하고, 자동 선택될 설치본을 표시한다.</summary>
         internal static int ListInstallations()
         {
+            string? settings;
+            try { settings = SettingsCommands.GetSettingsDirectory(); }
+            catch (ArgumentException error)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 2;
+            }
             try
             {
-                var (output, count) = HwpInstallations.InspectWithTimeoutAsync(ReadInstallations, TimeSpan.FromSeconds(20))
+                var (output, count) = HwpInstallations.InspectWithTimeoutAsync(token => ReadInstallations(token, settings), TimeSpan.FromSeconds(20))
                     .GetAwaiter().GetResult();
                 WriteJson(output);
                 return count == 0 ? 3 : 0;
@@ -42,9 +49,10 @@ internal static class InstallDiagnostics
             }
         }
 
-        private static (JsonObject Output, int Count) ReadInstallations(CancellationToken token)
+        private static (JsonObject Output, int Count) ReadInstallations(CancellationToken token, string? settings)
         {
-            string? configuredPath = SaveHookSettings.ReadSelectedPathRaw();
+            string? configuredPath = SaveHookSettings.ReadSelectedPathRaw(settings);
+            IReadOnlyList<KnownHwpBuild> distributedBuilds = SignedBuildCatalog.LoadCachedBuilds(settings);
             var all = HwpInstallations.FindAll(token);
             string? preferred = HwpInstallations.ChoosePreferred(all, token);
             string? configured = configuredPath is null ? null : HwpInstallations.TryValidateSavedPath(configuredPath, token);
@@ -58,17 +66,23 @@ internal static class InstallDiagnostics
                 token.ThrowIfCancellationRequested();
                 KnownHwpBuild? known = HwpBuildCatalog.Find(hash);
                 HwpBuildInfo build = HwpBuildInspector.Inspect(path);
+                KnownHwpBuild? distributed = known is null && hash is not null
+                    ? distributedBuilds.FirstOrDefault(entry => string.Equals(entry.Sha256, hash, StringComparison.OrdinalIgnoreCase))
+                    : null;
+                bool distributedMatch = distributed is not null && SaveHookLauncher.MatchesDistributed(build, distributed);
                 items.Add(new JsonObject
                 {
                     ["hwp"] = path,
                     ["selected"] = string.Equals(path, preferred, StringComparison.OrdinalIgnoreCase),
                     ["manuallySelected"] = string.Equals(path, configured, StringComparison.OrdinalIgnoreCase),
-                    ["product"] = known?.Product ?? build.ProductName,
+                    ["product"] = known?.Product ?? (distributedMatch ? distributed!.Product : null) ?? build.ProductName,
                     ["fileVersion"] = build.FileVersion,
                     ["verified"] = known is not null,
+                    ["distributedCatalog"] = distributedMatch,
                     ["kind"] = build.Kind.ToString().ToLowerInvariant(),
                     ["compatible"] = build.HasCompatibleTarget,
                     ["reason"] = known is not null ? "build-hash-match" :
+                        distributedMatch ? SaveHookLauncher.CatalogHashMatchReason :
                         SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false).Reason,
                     ["error"] = build.Error,
                 });
@@ -96,13 +110,20 @@ internal static class InstallDiagnostics
         /// <summary>새 한글 빌드를 카탈로그에 추가할 때 필요한 값을 출력한다. 실행 파일은 읽기만 한다.</summary>
         internal static int Inspect(string? hwp)
         {
+            string? settings;
+            try { settings = SettingsCommands.GetSettingsDirectory(); }
+            catch (ArgumentException error)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 2;
+            }
             JsonObject? output;
             try
             {
                 output = HwpInstallations.InspectWithTimeoutAsync(token =>
                 {
                     string? path = HwpInstallations.FindPreferred(hwp, token);
-                    return path is null ? null : InspectBuild(path, token);
+                    return path is null ? null : InspectBuild(path, settings, token);
                 })
                     .GetAwaiter().GetResult();
             }
@@ -126,13 +147,18 @@ internal static class InstallDiagnostics
             return 0;
         }
 
-        private static JsonObject InspectBuild(string path, CancellationToken token)
+        private static JsonObject InspectBuild(string path, string? settings, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             string? hash = SaveHookLauncher.TryHashFile(path);
             token.ThrowIfCancellationRequested();
             HwpBuildInfo build = HwpBuildInspector.Inspect(path);
             KnownHwpBuild? known = HwpBuildCatalog.Find(hash);
+            KnownHwpBuild? distributed = known is null && hash is not null
+                ? SignedBuildCatalog.LoadCachedBuilds(settings).FirstOrDefault(entry =>
+                    string.Equals(entry.Sha256, hash, StringComparison.OrdinalIgnoreCase))
+                : null;
+            bool distributedMatch = distributed is not null && SaveHookLauncher.MatchesDistributed(build, distributed);
             // 구조 판정을 통과한 빌드면 검증 목록 세 곳(온라인 목록 원본·C# 목록·Target.h)에 넣을 줄을 만들어 준다.
             JsonObject? catalogEntry = null;
             if (hash is not null && build.HasCompatibleTarget && build.Mvid is Guid mvid && build.TargetToken is int entryToken &&
@@ -152,7 +178,7 @@ internal static class InstallDiagnostics
                 ["hwp"] = path,
                 ["sha256"] = hash,
                 ["fileVersion"] = build.FileVersion,
-                ["product"] = known?.Product ?? build.ProductName,
+                ["product"] = known?.Product ?? (distributedMatch ? distributed!.Product : null) ?? build.ProductName,
                 ["kind"] = build.Kind.ToString().ToLowerInvariant(),
                 ["x86"] = build.IsX86,
                 ["architecture"] = build.Architecture.ToString().ToLowerInvariant(),
@@ -168,11 +194,13 @@ internal static class InstallDiagnostics
                 ["additionalConversionCallers"] = new JsonArray(build.AdditionalConversionCallers
                     .Select(caller => (JsonNode?)JsonValue.Create(caller)).ToArray()),
                 ["verified"] = known is not null,
+                ["distributedCatalog"] = distributedMatch,
                 ["targetCalls"] = new JsonArray(build.TargetCalls.Select(call => (JsonNode?)JsonValue.Create(call)).ToArray()),
                 ["targetSemanticsMatch"] = build.TargetSemanticsMatch,
                 ["compatible"] = build.HasCompatibleTarget,
                 ["forcedHwpxCode"] = build.ForcedHwpxCode,
                 ["reason"] = known is not null ? "build-hash-match" :
+                    distributedMatch ? SaveHookLauncher.CatalogHashMatchReason :
                     SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false).Reason,
                 ["error"] = build.Error,
                 ["catalogEntry"] = catalogEntry,
