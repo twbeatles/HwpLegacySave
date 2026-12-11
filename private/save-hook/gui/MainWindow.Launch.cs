@@ -69,7 +69,7 @@ public partial class MainWindow
             return refreshed;
         }
 
-        private void ModeChanged(object sender, RoutedEventArgs e)
+        private async void ModeChanged(object sender, RoutedEventArgs e)
         {
             if (_isUpdatingUi) return;
             bool selected = ModeSwitch.IsChecked == true;
@@ -80,7 +80,8 @@ public partial class MainWindow
                 SaveHookSettings.WriteHookEnabled(selected);
                 _useHook = selected;
                 _modeAvailable = true;
-                ActivityStatus.Text = LauncherWindowController.FormatSaveModeToggled(selected);
+                // 먼저 일반 안내를 보이고, 열려 있는 한글 상태를 확인하면 다음 행동까지 담은 안내로 바꾼다.
+                ActivityStatus.Text = LauncherWindowController.FormatSaveModeToggled(selected, _plan);
                 if (_plan is not null) RefreshBuildStatus();
                 // 더블클릭 연동 문구는 저장 고정 상태를 반영한다.
                 RefreshIntegrationStatus();
@@ -91,8 +92,21 @@ public partial class MainWindow
                 try { ModeSwitch.IsChecked = _useHook; }
                 finally { _isUpdatingUi = false; }
                 ActivityStatus.Text = $"HWP 저장 고정 설정을 저장하지 못했습니다. {error.Message}";
+                UpdateButtons();
+                return;
             }
             UpdateButtons();
+
+            string toggledText = ActivityStatus.Text;
+            RunningHangulState running;
+            try { running = await Task.Run(HangulProcesses.GetState); }
+            catch (Exception error) when (error is InvalidOperationException or Win32Exception or UnauthorizedAccessException)
+            {
+                return; // 열린 한글 확인은 안내용이다. 실패하면 일반 안내를 그대로 둔다.
+            }
+            // 그 사이 스위치를 다시 바꿨거나 다른 작업이 문구를 바꿨으면 덮지 않는다.
+            if (_useHook != selected || _busy || ActivityStatus.Text != toggledText) return;
+            ActivityStatus.Text = LauncherWindowController.FormatSaveModeToggled(selected, _plan, running);
         }
 
         private async void CompatChanged(object sender, RoutedEventArgs e)

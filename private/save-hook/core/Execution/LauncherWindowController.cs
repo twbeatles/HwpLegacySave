@@ -54,25 +54,70 @@ internal static class LauncherWindowController
     public static string DescribeSaveMode(bool useHook, LaunchPlan? plan)
     {
         if (!useHook)
-            return "꺼짐 · 한글을 기본 동작대로 엽니다. 기관용 한글에서는 .hwp 문서가 HWPX로 저장될 수 있습니다.";
+            return "꺼짐 · 한글 기본 동작대로 엽니다. 기관용 한글은 .hwp 문서를 HWPX로 바꿔 저장할 수 있습니다.";
         if (plan is null)
-            return "켜짐 · 사용할 한글을 찾으면 [한글 열기], 바탕화면 아이콘, 문서 더블클릭에 적용됩니다.";
+            return "켜짐 · 사용할 한글을 찾으면 적용됩니다.";
         if (plan.Hooked)
-            return "켜짐 · [한글 열기], 바탕화면 아이콘, 문서 더블클릭으로 연 한글은 .hwp 문서를 HWP 형식 그대로 저장합니다.";
+            return "켜짐 · 이 런처·바탕화면 아이콘·문서 더블클릭으로 연 한글은 .hwp 문서를 HWP 형식 그대로 저장합니다.";
         return plan.Reason switch
         {
             SaveHookLauncher.NoForcedHwpxReason =>
-                "켜짐 · 선택한 한글은 HWPX로 강제 저장하지 않아 고정이 필요 없습니다.",
+                "켜짐 · 이 한글은 원래 HWPX로 바꾸지 않아 고정이 필요 없습니다.",
             "compatible-needs-opt-in" =>
-                "켜짐 · 선택한 한글은 검증 목록에 없어 아직 적용되지 않습니다. [이 빌드에 실험 적용]을 누르거나 [고급 설정]에서 실험 옵션을 켜면 적용할 수 있습니다.",
-            _ => "켜짐 · 하지만 선택한 한글에는 적용할 수 없습니다. 아래 '사용할 한글'에서 사유를 확인하세요.",
+                "켜짐 · 이 한글은 검증 목록에 없어 아직 적용되지 않습니다. 아래 [이 빌드에 실험 적용]이나 [고급 설정]에서 켤 수 있습니다.",
+            _ => "켜짐 · 하지만 이 한글에는 적용할 수 없습니다. 아래 '사용할 한글'에서 이유를 확인하세요.",
         };
     }
 
-    /// <summary>스위치를 바꾼 직후 안내. 이미 열린 한글 창에는 적용되지 않는다는 점을 함께 알린다.</summary>
-    public static string FormatSaveModeToggled(bool enabled) => enabled
-        ? "HWP 저장 고정을 켰습니다. 이제 여는 한글부터 적용됩니다. 이미 열려 있는 한글 창은 저장하고 닫은 뒤 다시 열어 주세요."
-        : "HWP 저장 고정을 껐습니다. 이제 여는 한글은 기본 동작대로 저장합니다(기관용 한글에서는 HWPX로 바뀔 수 있습니다).";
+    /// <summary>
+    /// 스위치는 켜져 있는데 선택한 한글에 실제로 적용되지 않는 상태. 화면에서 경고색으로 보여 스위치만 보고 안심하지 않게 한다.
+    /// 강제 전환이 없어 고정이 필요 없는 한글은 경고가 아니다.
+    /// </summary>
+    public static bool SaveModeNeedsAttention(bool useHook, LaunchPlan? plan) =>
+        useHook && plan is { Hooked: false } && plan.Reason is not (SaveHookLauncher.NoForcedHwpxReason or "forced-no-hook");
+
+    /// <summary>
+    /// 스위치를 바꾼 직후 안내. <paramref name="plan"/>과 <paramref name="running"/>을 주면(GUI) 선택한 한글에 실제로 적용되는지,
+    /// 지금 열려 있는 한글이 어떻게 되는지, 다음에 무엇을 누르면 되는지까지 알린다. 주지 않으면(CLI) 일반 안내를 돌려준다.
+    /// </summary>
+    public static string FormatSaveModeToggled(bool enabled, LaunchPlan? plan = null, RunningHangulState? running = null)
+    {
+        if (!enabled)
+        {
+            const string off = "HWP 저장 고정을 껐습니다. 이제 여는 한글은 기본 동작대로 저장합니다(기관용 한글은 HWPX로 바뀔 수 있습니다).";
+            return running is RunningHangulState.AllHooked or RunningHangulState.Pending
+                ? off + " 이미 열려 있는 한글 창은 닫을 때까지 고정이 유지됩니다."
+                : off;
+        }
+
+        if (plan is { Hooked: false })
+        {
+            return plan.Reason == SaveHookLauncher.NoForcedHwpxReason
+                ? "HWP 저장 고정을 켰습니다. 이 한글은 원래 HWPX로 바꾸지 않아 고정 없이 엽니다."
+                : "HWP 저장 고정을 켰지만 이 한글에는 적용되지 않습니다. 위 안내를 확인하세요.";
+        }
+
+        return running switch
+        {
+            null => "HWP 저장 고정을 켰습니다. 이제 여는 한글부터 적용됩니다. 이미 열려 있는 한글 창은 저장하고 닫은 뒤 다시 열어 주세요.",
+            RunningHangulState.None => "HWP 저장 고정을 켰습니다. [한글 열기]를 누르세요.",
+            RunningHangulState.AllHooked or RunningHangulState.Pending =>
+                "HWP 저장 고정을 켰습니다. 지금 열려 있는 한글에도 이미 적용돼 있습니다.",
+            _ => "HWP 저장 고정을 켰습니다. 하지만 지금 열려 있는 한글에는 적용되지 않습니다. 문서를 저장하고 한글을 닫은 뒤 [한글 열기]로 다시 여세요.",
+        };
+    }
+
+    /// <summary>
+    /// 경로 칸에 입력한 값이 아직 반영(Enter·[사용])되지 않았는지. 이때 [한글 열기]가 잠기므로 이유를 함께 보여 준다
+    /// (<see cref="ShouldEnableLaunch"/>와 같은 비교라 칸을 비운 경우도 포함한다). 쓰는 한글이 없으면 잠글 이유가 따로 있으므로 false.
+    /// </summary>
+    public static bool NeedsPathConfirmation(LaunchPlan? plan, string? currentPathText) =>
+        plan is not null && !string.Equals(currentPathText ?? "", plan.HwpPath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>경로 입력이 실행 가능한 Hwp.exe로 이어지지 않았을 때. 이전 한글을 계속 쓰는지까지 알린다.</summary>
+    public static string FormatPathNotFound(string input, LaunchPlan? previous) =>
+        $"'{input.Trim().Trim('"')}'에서 한글 실행 파일(Hwp.exe)을 찾지 못했습니다." +
+        (previous is null ? " 설치 폴더나 Hwp.exe를 다시 지정하세요." : " 이전에 쓰던 한글을 그대로 사용합니다.");
 
     /// <summary>
     /// 경로 카드에 덧붙이는 행동 안내. 적용할 수 없는 한글이어도 스위치를 끌 필요 없이 바로 열 수 있음을 알린다.
@@ -89,8 +134,12 @@ internal static class LauncherWindowController
             $"바탕화면에 '{Path.GetFileNameWithoutExtension(shortcutName)}' 아이콘이 있습니다. 누르면 런처 창 없이 한글이 열립니다.",
         IntegrationStatus.PointsElsewhere =>
             "바탕화면 아이콘이 다른 위치의 런처를 가리킵니다. [다시 만들기]로 고쳐 주세요.",
-        _ => "런처 창 없이 한글을 바로 여는 바탕화면 아이콘을 만듭니다.",
+        _ => "누르면 런처 창 없이 바로 한글이 열리는 아이콘을 만듭니다.",
     };
+
+    /// <summary>더블클릭 연동이 켜져 있지만 지금은 동작하지 않거나, 다른 런처를 가리키는 상태. 화면에서 경고색으로 보인다.</summary>
+    public static bool AssociationNeedsAttention(IntegrationStatus state) =>
+        state is IntegrationStatus.OtherDefaultApp or IntegrationStatus.PointsElsewhere;
 
     /// <summary>
     /// 문서 더블클릭 연동 상태 문구. 연동이 켜져 있어도 저장 고정이 꺼져 있으면 고정 없이 열린다는 점을 알린다.
@@ -102,11 +151,13 @@ internal static class LauncherWindowController
             : "켜짐 · 문서는 이 런처를 거쳐 열리지만 'HWP 저장 고정'이 꺼져 있어 기본 동작대로 열립니다.",
         IntegrationStatus.PointsElsewhere =>
             "다른 위치의 런처와 연결되어 있습니다. 스위치를 켜면 지금 이 런처로 바꿉니다.",
-        IntegrationStatus.OtherDefaultApp =>
-            $"지금 .hwp 기본 앱이 한글이 아닌 '{defaultApp ?? "다른 앱"}'입니다. " +
-            "Windows 설정 > 앱 > 기본 앱에서 .hwp를 한글로 지정해야 더블클릭에 적용됩니다." +
-            (optedIn ? "" : " 지정한 뒤 스위치를 켜세요."),
-        _ => "꺼짐 · 켜면 탐색기에서 한글 문서를 더블클릭할 때도 HWP 저장 고정이 적용됩니다.",
+        // 연동을 켜 둔 사용자는 스위치가 ON으로 보이므로, 지금은 동작하지 않는다는 사실을 먼저 알린다.
+        IntegrationStatus.OtherDefaultApp => optedIn
+            ? $"켜 두었지만 지금은 동작하지 않습니다. .hwp 기본 앱이 '{defaultApp ?? "다른 앱"}'(으)로 바뀌었습니다. " +
+              "Windows 설정 > 앱 > 기본 앱에서 .hwp를 한글로 바꾸세요."
+            : $"지금 .hwp 기본 앱이 한글이 아닌 '{defaultApp ?? "다른 앱"}'입니다. " +
+              "Windows 설정 > 앱 > 기본 앱에서 .hwp를 한글로 바꾼 뒤 스위치를 켜세요.",
+        _ => "꺼짐 · 켜면 탐색기에서 한글 문서를 더블클릭해 열 때도 HWP 저장 고정이 적용됩니다.",
     };
 
     /// <summary>실행 중인 한글의 HWP 저장 고정 적용 여부 안내. 실행 중인 한글이 없으면 null.</summary>
@@ -115,8 +166,8 @@ internal static class LauncherWindowController
         RunningHangulState.AllHooked =>
             "HWP 저장 고정이 적용된 한글이 이미 열려 있습니다. 그 창에서 문서를 열고 저장하면 됩니다.",
         RunningHangulState.SomeUnhooked =>
-            "HWP 저장 고정 없이 열린 한글이 있습니다(시작 메뉴·작업 표시줄 등으로 연 경우). " +
-            "그 창에서 저장하면 HWPX로 바뀔 수 있으니 문서를 저장하고 한글을 모두 닫은 뒤 [한글 열기]로 다시 여세요.",
+            "HWP 저장 고정 없이 열린 한글이 있습니다(시작 메뉴·작업 표시줄로 연 창). " +
+            "그 창에서 저장하면 HWPX로 바뀔 수 있으니, 저장하고 한글을 모두 닫은 뒤 [한글 열기]로 다시 여세요.",
         RunningHangulState.Pending =>
             "열려 있는 한글에 HWP 저장 고정을 준비했습니다. 처음 저장할 때 적용됩니다.",
         RunningHangulState.Unknown =>

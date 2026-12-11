@@ -41,6 +41,60 @@ internal static class UxFlowTests
             LauncherWindowController.FormatSaveModeToggled(true).Contains("이미 열려 있는 한글") &&
             LauncherWindowController.FormatSaveModeToggled(false).Contains("HWPX"));
 
+        // 핵심 흐름(실행 → 스위치 켜기): 켠 직후 안내가 실제 효과와 다음 행동을 맞게 전한다.
+        h.Check("ux: turning on with nothing open points to the launch button",
+            LauncherWindowController.FormatSaveModeToggled(true, hooked, RunningHangulState.None).Contains("[한글 열기]") &&
+            !LauncherWindowController.FormatSaveModeToggled(true, hooked, RunningHangulState.None).Contains("이미 열려"));
+        h.Check("ux: turning on warns when an unfixed Hangul is already open",
+            LauncherWindowController.FormatSaveModeToggled(true, hooked, RunningHangulState.SomeUnhooked).Contains("적용되지 않습니다") &&
+            LauncherWindowController.FormatSaveModeToggled(true, hooked, RunningHangulState.Unknown).Contains("닫은 뒤"));
+        h.Check("ux: turning on reassures when the open Hangul is already fixed",
+            LauncherWindowController.FormatSaveModeToggled(true, hooked, RunningHangulState.AllHooked).Contains("이미 적용") &&
+            LauncherWindowController.FormatSaveModeToggled(true, hooked, RunningHangulState.Pending).Contains("이미 적용"));
+        h.Check("ux: turning on does not claim success for a Hangul it cannot fix",
+            LauncherWindowController.FormatSaveModeToggled(true, unsupported, RunningHangulState.None).Contains("적용되지 않습니다") &&
+            !LauncherWindowController.FormatSaveModeToggled(true, unsupported, RunningHangulState.None).Contains("[한글 열기]를 누르세요") &&
+            LauncherWindowController.FormatSaveModeToggled(true, optIn, null).Contains("적용되지 않습니다") &&
+            LauncherWindowController.FormatSaveModeToggled(true, noForced, RunningHangulState.None).Contains("필요") == false &&
+            LauncherWindowController.FormatSaveModeToggled(true, noForced, RunningHangulState.None).Contains("고정 없이 엽니다"));
+        h.Check("ux: turning off says an already-fixed open window stays fixed until closed",
+            LauncherWindowController.FormatSaveModeToggled(false, hooked, RunningHangulState.AllHooked).Contains("닫을 때까지") &&
+            !LauncherWindowController.FormatSaveModeToggled(false, hooked, RunningHangulState.None).Contains("닫을 때까지"));
+        h.Check("ux: switch text turns to a warning only when ON but not effective",
+            LauncherWindowController.SaveModeNeedsAttention(true, unsupported) &&
+            LauncherWindowController.SaveModeNeedsAttention(true, optIn) &&
+            !LauncherWindowController.SaveModeNeedsAttention(true, hooked) &&
+            !LauncherWindowController.SaveModeNeedsAttention(true, noForced) &&
+            !LauncherWindowController.SaveModeNeedsAttention(true, null) &&
+            !LauncherWindowController.SaveModeNeedsAttention(false, unsupported));
+
+        // 입력 오류: 경로를 고쳐 쓰기만 하면 [한글 열기]가 잠기므로 그 이유를 보여 주고, 잘못된 경로는 이전 한글로 돌아간다고 알린다.
+        // 힌트는 [한글 열기]가 경로 불일치로 잠길 때마다(빈 칸 포함) 보여야 한다.
+        h.Check("ux: an unconfirmed path edit is detected whenever it locks the launch button",
+            LauncherWindowController.NeedsPathConfirmation(hooked, @"C:\HNC\Hwp.ex") &&
+            !LauncherWindowController.NeedsPathConfirmation(hooked, @"c:\hnc\hwp.exe") &&
+            LauncherWindowController.NeedsPathConfirmation(hooked, "  ") &&
+            LauncherWindowController.NeedsPathConfirmation(hooked, null) &&
+            !LauncherWindowController.NeedsPathConfirmation(null, "") &&
+            Array.TrueForAll(new[] { @"C:\HNC\Hwp.ex", "  ", "", @"c:\hnc\hwp.exe" }, text =>
+                LauncherWindowController.NeedsPathConfirmation(hooked, text) ==
+                !LauncherWindowController.ShouldEnableLaunch(false, true, hooked, text)));
+        h.Check("ux: a path with no Hwp.exe names the input and says what happens next",
+            LauncherWindowController.FormatPathNotFound("\"D:\\Nope\" ", hooked).Contains("'D:\\Nope'") &&
+            LauncherWindowController.FormatPathNotFound("D:\\Nope", hooked).Contains("이전에 쓰던 한글") &&
+            LauncherWindowController.FormatPathNotFound("D:\\Nope", null).Contains("다시 지정"));
+
+        // 상태 전달: 연동 스위치가 ON인데 기본 앱이 바뀌어 동작하지 않으면 그 사실을 먼저 알린다.
+        h.Check("ux: double-click switch left ON but not working says so first",
+            LauncherWindowController.DescribeAssociation(IntegrationStatus.OtherDefaultApp, true, true, "Viewer.exe")
+                .StartsWith("켜 두었지만 지금은 동작하지 않습니다") &&
+            LauncherWindowController.DescribeAssociation(IntegrationStatus.OtherDefaultApp, false, true, "Viewer.exe")
+                .Contains("스위치를 켜세요") &&
+            LauncherWindowController.AssociationNeedsAttention(IntegrationStatus.OtherDefaultApp) &&
+            LauncherWindowController.AssociationNeedsAttention(IntegrationStatus.PointsElsewhere) &&
+            !LauncherWindowController.AssociationNeedsAttention(IntegrationStatus.Enabled) &&
+            !LauncherWindowController.AssociationNeedsAttention(IntegrationStatus.Disabled));
+
         h.Check("ux: unsupported build hint says to open without the fix instead of turning the switch off",
             LauncherWindowController.DescribeLaunchHint(true, unsupported)!.Contains("[고정 없이 열기]") &&
             LauncherWindowController.DescribeLaunchHint(true, hooked) is null &&

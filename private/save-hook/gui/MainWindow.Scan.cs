@@ -36,11 +36,32 @@ public partial class MainWindow
             await SelectPath(HwpPath.Text);
         }
 
-        private void InstallationChoices_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void ChangePath_Click(object sender, RoutedEventArgs e)
+        {
+            _pathEditorOpen = !_pathEditorOpen;
+            // 접을 때 반영하지 않은 입력은 버리고 지금 쓰는 경로로 되돌린다([한글 열기]가 이유 없이 잠기지 않게).
+            if (!_pathEditorOpen && _plan is not null) HwpPath.Text = _plan.HwpPath;
+            UpdateButtons();
+            if (_pathEditorOpen) HwpPath.Focus();
+        }
+
+        /// <summary>
+        /// 목록에서 고른 한글은 [사용]을 다시 누르지 않아도 바로 쓴다. 키보드로 닫힌 목록을 넘길 때마다
+        /// 탐색이 돌지 않도록, 펼친 목록에서 고른 경우는 닫힐 때(<see cref="InstallationChoices_DropDownClosed"/>) 반영한다.
+        /// </summary>
+        private async void InstallationChoices_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_busy || InstallationChoices.SelectedItem is not string path) return;
             HwpPath.Text = path;
-            ActivityStatus.Text = "[적용]을 누르면 이 경로를 저장합니다.";
+            if (InstallationChoices.IsDropDownOpen) return;
+            await SelectPath(path);
+        }
+
+        private async void InstallationChoices_DropDownClosed(object sender, EventArgs e)
+        {
+            if (_busy || InstallationChoices.SelectedItem is not string path) return;
+            if (string.Equals(path, _plan?.HwpPath, StringComparison.OrdinalIgnoreCase)) return;
+            await SelectPath(path);
         }
 
         private async void Browse_Click(object sender, RoutedEventArgs e)
@@ -85,14 +106,15 @@ public partial class MainWindow
                         ShowPaths(matches, selectedPath: null);
                     HwpPath.Text = matches.Count > 1 ? input : _plan?.HwpPath ?? input;
                     ActivityStatus.Text = matches.Count == 0
-                        ? "지정한 위치에서 실행 가능한 Hwp.exe를 찾지 못했습니다."
-                        : "이 위치에 한글이 여러 개 있습니다. 목록에서 사용할 경로를 고르고 [적용]을 누르세요.";
+                        ? LauncherWindowController.FormatPathNotFound(input, _plan)
+                        : "이 위치에 한글이 여러 개 있습니다. 위 목록에서 사용할 한글을 고르세요.";
                     return;
                 }
 
                 SaveHookSettings.WriteSelectedPath(plan.HwpPath);
                 var previous = InstallationChoices.ItemsSource as string[] ?? [];
                 ShowPaths(previous, plan.HwpPath);
+                _pathEditorOpen = false;
                 ShowPlan(plan, manual: true);
                 ShowStatusWithBuildNotice("이 한글을 사용합니다. 바탕화면 아이콘과 문서 더블클릭에도 적용됩니다.");
             });
@@ -101,6 +123,16 @@ public partial class MainWindow
         private async Task Scan(bool useAutomatic = false)
         {
             _scanBuildNotice = null;
+            try { await ScanCore(useAutomatic); }
+            finally
+            {
+                _scanned = true;
+                UpdateButtons();
+            }
+        }
+
+        private async Task ScanCore(bool useAutomatic)
+        {
             await RunOperation(async () =>
             {
                 ActivityStatus.Text = "설치된 한글을 탐색하는 중입니다.";
@@ -148,21 +180,25 @@ public partial class MainWindow
                 ShowPaths(paths, plan?.HwpPath, showSingleCandidate: missingManual);
                 if (missingManual)
                 {
-                    ActivityStatus.Text = "저장한 경로를 찾지 못했습니다. 목록에서 다시 지정하거나 [자동 선택]을 누르세요.";
+                    ActivityStatus.Text = "전에 고른 한글을 찾지 못했습니다(삭제·이동됐을 수 있습니다). 위 목록에서 다시 고르거나 [자동 선택]을 누르세요.";
                     return;
                 }
 
                 ShowPlan(plan, manual is not null);
                 if (needsChoice)
                 {
-                    BuildStatus.Text = "한글이 여러 개 설치되어 있습니다. 목록에서 경로를 고른 뒤 [적용]을 누르거나 [자동 선택]을 누르세요.";
+                    BuildStatus.Text = "한글이 여러 개 설치되어 있습니다. 위 목록에서 사용할 한글을 고르세요.";
                     _scanBuildNotice = ShowStatusWithBuildNotice("고른 한글은 바탕화면 아이콘과 문서 더블클릭에도 사용합니다.");
                     return;
                 }
                 if (manual is null && automatic) SaveHookSettings.TryWriteDetectedPath(plan?.HwpPath);
                 string status = plan is null
-                    ? "한글을 찾지 못했습니다. 설치 폴더나 Hwp.exe를 [파일 선택…]·[폴더 선택…]으로 지정하거나 경로를 붙여넣고 [적용]을 누르세요."
-                    : DescribeRunningHangul(await Task.Run(HangulProcesses.GetState)) ?? "한글을 열 수 있습니다.";
+                    ? "한글을 찾지 못했습니다. [폴더 선택…]으로 한글 설치 폴더를 고르거나 Hwp.exe 경로를 붙여넣고 Enter를 누르세요."
+                    : !_modeAvailable
+                        // 설정 파일이 손상돼 켜짐/꺼짐을 모르면 [한글 열기]가 잠긴다. "준비됐습니다"라고 하지 않는다.
+                        ? "HWP 저장 고정 설정을 읽지 못해 한글 열기를 잠갔습니다. 위 스위치를 눌러 켜거나 끄면 다시 열 수 있습니다."
+                        : DescribeRunningHangul(await Task.Run(HangulProcesses.GetState))
+                          ?? $"준비됐습니다. [{LauncherWindowController.GetLaunchButtonLabel(_useHook, plan)}]를 누르세요.";
                 // 빌드 변경 안내는 ShowPlan에서 준비만 하고, 마지막 상태 문구와 함께 보여 준 뒤 확인 처리한다.
                 _scanBuildNotice = ShowStatusWithBuildNotice(status);
             });

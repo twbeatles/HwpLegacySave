@@ -41,6 +41,10 @@ public partial class MainWindow
         private CancellationTokenSource? _cancellableOperation;
         private bool _closeAfterOperation;
         private bool _advancedShown;
+        /// <summary>사용자가 [바꾸기]로 경로 편집을 펼쳤는지. 한글을 못 찾았을 때는 이 값과 관계없이 펼친다.</summary>
+        private bool _pathEditorOpen;
+        /// <summary>첫 탐색이 끝났는지. 탐색 중(_plan 없음)에 경로 편집이 잠깐 펼쳐졌다 접히는 깜빡임을 막는다.</summary>
+        private bool _scanned;
 
         public MainWindow() : this(smoke: false) { }
 
@@ -188,13 +192,43 @@ public partial class MainWindow
             ExportButton.IsEnabled = !_busy;
             SelfTestButton.IsEnabled = !_busy && _plan is not null;
             ApproveBuildButton.IsEnabled = !_busy;
+            ChangePathButton.IsEnabled = !_busy;
+            RefreshPathEditor();
             RefreshModeDescription();
+        }
+
+        /// <summary>
+        /// 경로 편집 영역은 평소 접어 두고, [바꾸기]를 눌렀거나 사용할 한글이 없을 때만 펼친다.
+        /// 입력만 바꾸고 반영하지 않아 [한글 열기]가 잠긴 경우 그 이유를 바로 아래에 보여 준다.
+        /// </summary>
+        private void RefreshPathEditor()
+        {
+            bool mustShow = _scanned && _plan is null;
+            PathEditor.Visibility = _pathEditorOpen || mustShow ? Visibility.Visible : Visibility.Collapsed;
+            ChangePathButton.Content = _pathEditorOpen ? "접기" : "바꾸기";
+            System.Windows.Automation.AutomationProperties.SetName(ChangePathButton,
+                _pathEditorOpen ? "경로 편집 접기" : "사용할 한글 바꾸기");
+            ChangePathButton.Visibility = mustShow ? Visibility.Collapsed : Visibility.Visible;
+            PathHint.Visibility = !_busy && _plan is not null &&
+                                  LauncherWindowController.NeedsPathConfirmation(_plan, HwpPath.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            BuildStatus.ToolTip = _plan?.HwpPath;
         }
 
         /// <summary>스위치 아래 문구를 스위치 상태가 아니라 선택한 한글에서의 실제 효과로 맞춘다.</summary>
         private void RefreshModeDescription()
         {
-            if (_modeAvailable) ModeSettingStatus.Text = LauncherWindowController.DescribeSaveMode(_useHook, _plan);
+            if (_modeAvailable)
+            {
+                ModeSettingStatus.Text = LauncherWindowController.DescribeSaveMode(_useHook, _plan);
+                ModeSettingStatus.Foreground = (System.Windows.Media.Brush)FindResource(
+                    LauncherWindowController.SaveModeNeedsAttention(_useHook, _plan) ? "Warn" : "Muted");
+            }
+            else
+            {
+                ModeSettingStatus.Foreground = (System.Windows.Media.Brush)FindResource("Warn");
+            }
             // 실험 옵션이 켜져 있거나 켜야 적용할 수 있는 한글이면 고급 설정을 펼쳐 둔다(사용자가 접는 것은 막지 않는다).
             bool needsAdvanced = _allowCompatible || _plan?.Reason is "compatible-needs-opt-in" or "compatible-signature";
             if (needsAdvanced && !_advancedShown)

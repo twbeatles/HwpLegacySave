@@ -10,6 +10,8 @@
         <SolidColorBrush x:Key="Ink" Color="#152840" />
         <SolidColorBrush x:Key="Muted" Color="#465970" />
         <SolidColorBrush x:Key="Blue" Color="#164FBB" />
+        <!-- 스위치는 켜져 있지만 실제로는 적용되지 않는 상태 등 주의가 필요한 안내 -->
+        <SolidColorBrush x:Key="Warn" Color="#9A5B00" />
         <Style x:Key="LauncherButton" TargetType="Button">
             <Setter Property="Background" Value="White" />
             <Setter Property="Foreground" Value="{StaticResource Ink}" />
@@ -89,7 +91,7 @@
         <Border Background="#132B4B" Padding="28,18">
             <StackPanel>
                 <TextBlock Text="한글 HWP 저장 런처" Foreground="White" FontWeight="Bold" FontSize="24" />
-                <TextBlock Text="기관용 한글이 .hwp 문서를 HWPX로 바꿔 저장하지 않도록 HWP 형식으로 고정합니다."
+                <TextBlock Text="기관용 한글에서도 .hwp 문서를 HWP 형식 그대로 저장합니다."
                            Foreground="#DEE9FA" Margin="0,8,0,0" TextWrapping="Wrap" />
                 <TextBlock x:Name="VersionText" Foreground="#A9BEDD" Margin="0,6,0,0" FontSize="12" />
             </StackPanel>
@@ -110,56 +112,87 @@
                 </DockPanel>
             </Border>
 
-            <!-- 2. 사용할 한글 -->
+            <!-- 2. 사용할 한글: 평소에는 요약만 보이고, 경로 편집은 [바꾸기]로 펼친다(못 찾으면 자동으로 펼친다). -->
             <Border Style="{StaticResource Card}" Margin="0,12,0,0">
                 <StackPanel>
-                    <TextBlock Text="사용할 한글" FontWeight="Bold" />
-                    <Grid Margin="0,10,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="HwpPath" AutomationProperties.Name="한글 설치 경로"
-                                 KeyDown="HwpPath_KeyDown" VerticalContentAlignment="Center" Padding="9,5"
-                                 BorderBrush="#D2DCE8" Background="#F7F9FC" Foreground="{StaticResource Ink}"
-                                 ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                        <Button x:Name="ApplyPathButton" Grid.Column="1" Content="적용" Click="ApplyPath_Click"
-                                Style="{StaticResource LauncherButton}" Margin="9,0,0,0"
-                                ToolTip="입력하거나 목록에서 고른 경로를 저장합니다. 바로가기와 문서 더블클릭에도 사용합니다." />
-                    </Grid>
+                    <DockPanel LastChildFill="True">
+                        <Button x:Name="ChangePathButton" DockPanel.Dock="Right" Content="바꾸기" Click="ChangePath_Click"
+                                Style="{StaticResource SmallButton}" VerticalAlignment="Center"
+                                AutomationProperties.Name="사용할 한글 바꾸기"
+                                ToolTip="다른 한글을 고르거나 설치 경로를 직접 지정합니다." />
+                        <TextBlock Text="사용할 한글" FontWeight="Bold" VerticalAlignment="Center" />
+                    </DockPanel>
                     <ComboBox x:Name="InstallationChoices" Margin="0,9,0,0"
                               Visibility="Collapsed" AutomationProperties.Name="설치된 한글 선택"
-                              SelectionChanged="InstallationChoices_SelectionChanged" />
-                    <WrapPanel Margin="0,9,0,0">
-                        <Button x:Name="BrowseButton" Content="파일 선택…" Click="Browse_Click"
-                                Style="{StaticResource SmallButton}" Margin="0,0,7,0"
-                                ToolTip="Hwp.exe 또는 한글 바로가기(.lnk)를 직접 고릅니다." />
-                        <Button x:Name="FolderButton" Content="폴더 선택…" Click="Folder_Click"
-                                Style="{StaticResource SmallButton}" Margin="0,0,7,0"
-                                ToolTip="한글 설치 폴더를 고릅니다." />
-                        <Button x:Name="AutoPathButton" Content="자동 선택" Click="AutoPath_Click"
-                                Style="{StaticResource SmallButton}" Margin="0,0,7,0"
-                                ToolTip="직접 지정한 경로를 지우고, 설치된 한글 중 HWP 저장 고정을 적용할 수 있는 것을 자동으로 고릅니다." />
-                        <Button x:Name="ScanButton" Content="새로 고침" Click="Scan_Click"
-                                Style="{StaticResource SmallButton}"
-                                ToolTip="지정한 경로는 그대로 두고 설치 상태를 다시 확인합니다." />
-                    </WrapPanel>
-                    <TextBlock x:Name="BuildStatus" Foreground="{StaticResource Muted}" Margin="0,10,0,0"
+                              ToolTip="고르면 바로 그 한글을 사용합니다."
+                              SelectionChanged="InstallationChoices_SelectionChanged"
+                              DropDownClosed="InstallationChoices_DropDownClosed" />
+                    <TextBlock x:Name="BuildStatus" Foreground="{StaticResource Muted}" Margin="0,8,0,0"
                                TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                     <Button x:Name="ApproveBuildButton" Content="이 빌드에 실험 적용" Click="ApproveBuild_Click"
                             Style="{StaticResource SmallButton}" Margin="0,8,0,0" HorizontalAlignment="Left"
                             Visibility="Collapsed"
                             ToolTip="검증 목록에 없지만 같은 구조인 이 한글 빌드(SHA-256)에만 HWP 저장 고정을 시도합니다. 한글이 다시 업데이트되면 새 빌드는 다시 묻습니다." />
+                    <StackPanel x:Name="PathEditor" Visibility="Collapsed" Margin="0,10,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="HwpPath" AutomationProperties.Name="한글 설치 경로"
+                                     KeyDown="HwpPath_KeyDown" VerticalContentAlignment="Center" Padding="9,5"
+                                     BorderBrush="#D2DCE8" Background="#F7F9FC" Foreground="{StaticResource Ink}"
+                                     ToolTip="Hwp.exe, 한글 바로가기 또는 설치 폴더 경로를 붙여넣고 Enter를 누르세요." />
+                            <Button x:Name="ApplyPathButton" Grid.Column="1" Content="사용" Click="ApplyPath_Click"
+                                    Style="{StaticResource LauncherButton}" Margin="9,0,0,0"
+                                    ToolTip="입력한 경로의 한글을 사용합니다(Enter와 같음). 바탕화면 아이콘과 문서 더블클릭에도 쓰입니다." />
+                        </Grid>
+                        <TextBlock x:Name="PathHint" Visibility="Collapsed" Foreground="{StaticResource Warn}" FontSize="12.5"
+                                   Margin="0,5,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                   Text="Enter나 [사용]을 눌러야 바뀐 경로가 반영됩니다. 그 전까지 [한글 열기]는 잠깁니다." />
+                        <WrapPanel Margin="0,9,0,0">
+                            <Button x:Name="BrowseButton" Content="파일 선택…" Click="Browse_Click"
+                                    Style="{StaticResource SmallButton}" Margin="0,0,7,0"
+                                    ToolTip="Hwp.exe 또는 한글 바로가기(.lnk)를 직접 고릅니다." />
+                            <Button x:Name="FolderButton" Content="폴더 선택…" Click="Folder_Click"
+                                    Style="{StaticResource SmallButton}" Margin="0,0,7,0"
+                                    ToolTip="한글 설치 폴더를 고릅니다." />
+                            <Button x:Name="AutoPathButton" Content="자동 선택" Click="AutoPath_Click"
+                                    Style="{StaticResource SmallButton}" Margin="0,0,7,0"
+                                    ToolTip="직접 지정한 경로를 지우고, 설치된 한글 중 HWP 저장 고정을 적용할 수 있는 것을 자동으로 고릅니다." />
+                            <Button x:Name="ScanButton" Content="새로 고침" Click="Scan_Click"
+                                    Style="{StaticResource SmallButton}"
+                                    ToolTip="지정한 경로는 그대로 두고 설치 상태를 다시 확인합니다." />
+                        </WrapPanel>
+                    </StackPanel>
                 </StackPanel>
             </Border>
 
-            <!-- 3. 런처 없이 바로 열기 -->
-            <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+            <!-- 3. 실행과 상태: 스위치를 켠 다음 바로 누를 수 있게 설정 카드 바로 아래에 둔다. -->
+            <Button x:Name="LaunchButton" Content="한글 열기" Click="Launch_Click" Margin="0,16,0,0"
+                    IsEnabled="False" Style="{StaticResource LauncherButton}" Background="{StaticResource Blue}"
+                    BorderBrush="{StaticResource Blue}" Foreground="White" FontWeight="Bold" FontSize="15" MinHeight="46" />
+            <Border Background="#E9EFF8" CornerRadius="8" Padding="13" Margin="0,12,0,0">
                 <StackPanel>
-                    <TextBlock Text="런처 없이 바로 열기" FontWeight="Bold" />
-                    <TextBlock Text="관리자 권한 없이 현재 Windows 사용자에게만 적용됩니다."
-                               Foreground="{StaticResource Muted}" FontSize="12.5" Margin="0,2,0,0" />
-                    <DockPanel LastChildFill="True" Margin="0,12,0,0">
+                    <TextBlock x:Name="ActivityStatus" Foreground="{StaticResource Ink}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="ProfilingStatus" Foreground="{StaticResource Ink}" TextWrapping="Wrap"
+                               Margin="0,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                    <WrapPanel>
+                        <Button x:Name="CancelOperationButton" Content="작업 취소" Click="CancelOperation_Click"
+                                Style="{StaticResource SmallButton}" Margin="0,9,7,0" Visibility="Collapsed" />
+                        <Button x:Name="LogButton" Content="실행 로그 열기" Click="Log_Click"
+                                Style="{StaticResource SmallButton}" Margin="0,9,7,0" Visibility="Collapsed" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 4. 런처 없이 바로 열기 -->
+            <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+                <StackPanel>
+                    <TextBlock Text="런처 없이 바로 열기" FontWeight="Bold"
+                               ToolTip="관리자 권한 없이 현재 Windows 사용자에게만 적용됩니다." />
+                    <DockPanel LastChildFill="True" Margin="0,10,0,0">
                         <Button x:Name="ShortcutButton" DockPanel.Dock="Right" Margin="12,0,0,0"
                                 Content="만들기" Click="Shortcut_Click" Style="{StaticResource LauncherButton}"
                                 MinWidth="105" VerticalAlignment="Center" />
@@ -179,25 +212,6 @@
                                        Margin="0,2,0,0" TextWrapping="Wrap" FontSize="12.5" />
                         </StackPanel>
                     </DockPanel>
-                </StackPanel>
-            </Border>
-
-            <!-- 4. 실행과 상태 -->
-            <Button x:Name="LaunchButton" Content="한글 열기" Click="Launch_Click" Margin="0,16,0,0"
-                    IsEnabled="False" Style="{StaticResource LauncherButton}" Background="{StaticResource Blue}"
-                    BorderBrush="{StaticResource Blue}" Foreground="White" FontWeight="Bold" FontSize="15" MinHeight="46" />
-            <Border Background="#E9EFF8" CornerRadius="8" Padding="13" Margin="0,12,0,0">
-                <StackPanel>
-                    <TextBlock x:Name="ActivityStatus" Foreground="{StaticResource Ink}" TextWrapping="Wrap"
-                               AutomationProperties.LiveSetting="Polite" />
-                    <TextBlock x:Name="ProfilingStatus" Foreground="{StaticResource Ink}" TextWrapping="Wrap"
-                               Margin="0,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
-                    <WrapPanel>
-                        <Button x:Name="CancelOperationButton" Content="작업 취소" Click="CancelOperation_Click"
-                                Style="{StaticResource SmallButton}" Margin="0,9,7,0" Visibility="Collapsed" />
-                        <Button x:Name="LogButton" Content="실행 로그 열기" Click="Log_Click"
-                                Style="{StaticResource SmallButton}" Margin="0,9,7,0" Visibility="Collapsed" />
-                    </WrapPanel>
                 </StackPanel>
             </Border>
 

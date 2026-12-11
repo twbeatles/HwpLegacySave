@@ -187,6 +187,11 @@ public partial class MainWindow
 
             AssocStatus.Text = LauncherWindowController.DescribeAssociation(_assocState, optedIn, _useHook,
                 _assocState == IntegrationStatus.OtherDefaultApp ? WindowsIntegration.DescribeDefaultHwpApp() : null);
+            // 스위치가 ON이어도 실제로 동작하지 않는 상태는 경고색으로 구분한다.
+            AssocStatus.Foreground = (System.Windows.Media.Brush)FindResource(
+                LauncherWindowController.AssociationNeedsAttention(_assocState) ? "Warn" : "Muted");
+            ShortcutStatus.Foreground = (System.Windows.Media.Brush)FindResource(
+                _shortcutState == IntegrationStatus.PointsElsewhere ? "Warn" : "Muted");
         }
 
         private void Shortcut_Click(object sender, RoutedEventArgs e)
