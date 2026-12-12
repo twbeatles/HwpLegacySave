@@ -114,12 +114,47 @@ public static class TransparentRunner
             // 확인 창이 뜨지 않는 실행(그대로 후킹·OFF 등)은 안내를 남겨 두어, 다음에 런처 창을 열 때 알린다.
             string? previousBuild = await Task.Run(() => ops.ObserveBuild(plan), cancellationToken).ConfigureAwait(false);
 
+            // E-4: 미지원 빌드를 만나면 온라인 검증 목록을 그 자리에서 한 번 확인한다.
+            // 내장·캐시 목록에 이미 있는 빌드는 네트워크 없이 건너뛴다. 실패는 조용히 기존 확인 창으로 간다.
+            if (ShouldAskNormalMode(useHook, plan) && plan.ActualSha256 is string unknownSha &&
+                HwpBuildCatalog.Find(unknownSha) is null && plan.DistributedBuild is null)
+            {
+                bool changed = await Task.Run(() => ops.TryRefreshCatalog(cancellationToken), cancellationToken).ConfigureAwait(false);
+                if (changed)
+                {
+                    LaunchPlan beforeRefresh = plan;
+                    plan = await Task.Run(() => ops.ReplanAfterRefresh(beforeRefresh), cancellationToken).ConfigureAwait(false);
+                }
+            }
+
             if (ShouldAskNormalMode(useHook, plan))
             {
                 // 예: 한컴 자동 업데이트로 Hwp.exe 빌드가 바뀐 경우. 조용히 일반 모드로 열면 HWPX로 저장된다.
                 string detail = SaveHookLauncher.DescribePlan(plan);
                 if (previousBuild is not null) detail = LauncherWindowController.DescribeBuildChange(previousBuild, plan) + "\n\n" + detail;
-                NormalModeChoice choice = interaction.ConfirmNormalMode(detail, CanTryThisBuild(plan));
+                // E-5: 설치본 선택과 같은 잠금으로 확인 창을 한 번만 띄운다. 최근 결정이 있으면 재사용한다.
+                NormalModeChoice choice = await Task.Run(() => ops.WithNormalModeLock(() =>
+                {
+                    LauncherWindowController.NormalModeDecision? stored = null;
+                    try { stored = ops.ReadNormalModeDecision(); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+                    if (stored is not null && plan.ActualSha256 is string sha &&
+                        LauncherWindowController.ShouldReuseNormalModeDecision(stored, sha, DateTime.UtcNow))
+                    {
+                        return stored.Choice == "try-build" ? NormalModeChoice.TryThisBuild : NormalModeChoice.OpenNormal;
+                    }
+                    NormalModeChoice answer = interaction.ConfirmNormalMode(detail, CanTryThisBuild(plan));
+                    if (answer != NormalModeChoice.Cancel && plan.ActualSha256 is string decidedSha)
+                    {
+                        try
+                        {
+                            ops.WriteNormalModeDecision(decidedSha,
+                                answer == NormalModeChoice.TryThisBuild ? "try-build" : "open-normal", DateTime.UtcNow);
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+                    }
+                    return answer;
+                }), cancellationToken).ConfigureAwait(false);
                 if (previousBuild is not null)
                 {
                     LaunchPlan shownPlan = plan;
@@ -291,6 +326,21 @@ internal sealed record TransparentOperations(
     /// <summary>이 빌드를 승인하고 같은 경로의 실행 계획을 다시 만든다. 기본은 계획을 그대로 돌려준다(테스트).</summary>
     public Func<LaunchPlan, LaunchPlan> ApproveBuild { get; init; } = plan => plan;
 
+    /// <summary>E-5: 일반 모드 확인 결정을 읽는다. 기본은 없음(테스트).</summary>
+    public Func<LauncherWindowController.NormalModeDecision?> ReadNormalModeDecision { get; init; } = () => null;
+
+    /// <summary>E-5: 일반 모드 확인 결정을 쓴다. cancel은 호출자가 기록하지 않는다. 기본은 아무것도 하지 않는다(테스트).</summary>
+    public Action<string, string, DateTime> WriteNormalModeDecision { get; init; } = (_, _, _) => { };
+
+    /// <summary>E-5: 일반 모드 확인 창을 한 번만 띄우는 잠금. 설치 선택과 같은 뮤텍스를 쓴다.</summary>
+    public Func<Func<NormalModeChoice>, NormalModeChoice> WithNormalModeLock { get; init; } = action => action();
+
+    /// <summary>E-4: 서명된 온라인 검증 목록을 짧은 제한 시간으로 갱신한다. 바뀌면 true. 기본은 false(테스트).</summary>
+    public Func<CancellationToken, bool> TryRefreshCatalog { get; init; } = _ => false;
+
+    /// <summary>E-4: 같은 설치 경로의 실행 계획을 다시 만든다. 기본은 계획을 그대로 돌려준다(테스트).</summary>
+    public Func<LaunchPlan, LaunchPlan> ReplanAfterRefresh { get; init; } = plan => plan;
+
     private const string ChoiceMutexName = @"Local\HwpSaveHook.InstallChoice";
 
     /// <summary>
@@ -298,6 +348,16 @@ internal sealed record TransparentOperations(
     /// 사용자가 창을 오래 열어 두면 기다리던 런처는 시한 뒤 잠금 없이 진행한다(최악이어도 선택 창이 하나 더 뜰 뿐이다).
     /// </summary>
     internal static bool RunWithChoiceLock(Func<bool> action, string mutexName = ChoiceMutexName, TimeSpan? timeout = null)
+    {
+        using var mutex = new Mutex(false, mutexName);
+        bool owns;
+        try { owns = mutex.WaitOne(timeout ?? TimeSpan.FromMinutes(5)); }
+        catch (AbandonedMutexException) { owns = true; }
+        try { return action(); }
+        finally { if (owns) mutex.ReleaseMutex(); }
+    }
+
+    internal static T RunWithChoiceLockResult<T>(Func<T> action, string mutexName = ChoiceMutexName, TimeSpan? timeout = null)
     {
         using var mutex = new Mutex(false, mutexName);
         bool owns;
@@ -354,7 +414,65 @@ internal sealed record TransparentOperations(
             if (plan.ActualSha256 is string sha) SaveHookSettings.AcknowledgeBuildChange(plan.HwpPath, sha);
         },
         ApproveBuild = ApproveBuildDefault,
+        ReadNormalModeDecision = ReadNormalModeDecisionDefault,
+        WriteNormalModeDecision = (sha, choice, decided) =>
+        {
+            try { SaveHookSettings.WriteNormalModeDecision(sha, choice, decided); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        },
+        TryRefreshCatalog = TryRefreshCatalogDefault,
+        ReplanAfterRefresh = ReplanAfterRefreshDefault,
+        WithNormalModeLock = action => RunWithChoiceLockResult(action),
     };
+
+    internal static LauncherWindowController.NormalModeDecision? ReadNormalModeDecisionDefault()
+    {
+        try
+        {
+            var stored = SaveHookSettings.ReadNormalModeDecision();
+            return stored is var (sha, choice, decided)
+                ? new LauncherWindowController.NormalModeDecision(sha, choice, decided)
+                : null;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool TryRefreshCatalogDefault(CancellationToken outer)
+    {
+        // E-4: 갱신은 판정이 막힌 순간에만 한 번. 목록 캐시와 마지막 시도(성공·실패 공통)가
+        // N분 안에 있으면 네트워크 없이 건너뛴다. 오프라인에서 매 실행마다 기다리지 않게 한다.
+        DateTime now = DateTime.UtcNow;
+        try
+        {
+            string cache = HwpSaveHook.Launcher.Update.SignedBuildCatalog.GetCachePath();
+            DateTime? cacheWritten = File.Exists(cache) ? File.GetLastWriteTimeUtc(cache) : null;
+            DateTime? attempt;
+            try { attempt = SaveHookSettings.ReadCatalogRefreshAttempt(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { attempt = null; }
+            if (LauncherWindowController.ShouldSkipCatalogRefresh(cacheWritten, attempt, now)) return false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        // 동시 실행된 다른 런처도 같은 창 안에서 다시 시도하지 않게 먼저 기록한다.
+        try { SaveHookSettings.WriteCatalogRefreshAttempt(now); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(outer);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+        try { return HwpSaveHook.Launcher.Update.SignedBuildCatalog.Refresh(cancellationToken: timeout.Token); }
+        catch (Exception error) when (error is IOException or InvalidDataException or FormatException
+                                      or System.Security.Cryptography.CryptographicException or InvalidOperationException
+                                      or UnauthorizedAccessException or OperationCanceledException)
+        {
+            // ManifestExpiredException은 FormatException 파생이므로 포함된다.
+            return false;
+        }
+    }
+
+    internal static LaunchPlan ReplanAfterRefreshDefault(LaunchPlan plan) =>
+        SaveHookLauncher.CreateUserPlan(plan.HwpPath, forceRunWithoutHook: false,
+            allowCompatible: SaveHookSettings.ReadCompatibleEnabled());
 
     internal static string? ObserveBuildDefault(LaunchPlan plan)
     {

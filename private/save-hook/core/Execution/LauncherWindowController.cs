@@ -305,4 +305,137 @@ internal static class LauncherWindowController
 
         return new UpdatePreflightResult(UpdatePreflightOutcome.Ready, null, OpenReleasesPage: false);
     }
+
+    /// <summary>E-2: 변환 출력 기본 이름. 같은 이름의 .hwp가 있으면 " (HWP 변환)", 겹치면 번호를 붙인다.</summary>
+    public static string SuggestExportPath(string sourceHwpxPath, Func<string, bool> exists)
+    {
+        string directory = Path.GetDirectoryName(Path.GetFullPath(sourceHwpxPath)) ?? "";
+        string baseName = Path.GetFileNameWithoutExtension(sourceHwpxPath);
+        string candidate = Path.Combine(directory, baseName + " (HWP 변환).hwp");
+        if (!exists(candidate)) return candidate;
+        for (int index = 2; ; index++)
+        {
+            candidate = Path.Combine(directory, $"{baseName} (HWP 변환 {index}).hwp");
+            if (!exists(candidate)) return candidate;
+        }
+    }
+
+    /// <summary>N-2: 여러 원본에 E-2 규칙을 순서대로 적용한다. 이미 예약된 이름과는 겹치지 않는다.</summary>
+    public static IReadOnlyList<(string Source, string Destination)> SuggestBatchExportPaths(
+        IEnumerable<string> sources, Func<string, bool> exists)
+    {
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<(string Source, string Destination)>();
+        foreach (string source in sources)
+        {
+            string candidate = SuggestExportPath(source, path => exists(path) || reserved.Contains(path));
+            reserved.Add(candidate);
+            result.Add((source, candidate));
+        }
+        return result;
+    }
+
+    /// <summary>E-1: .hwp와 같은 폴더·같은 이름이며 더 최근에 수정된 .hwpx 형제 파일.</summary>
+    public static string? FindNewerSiblingHwpx(string hwpPath, Func<string, bool> exists,
+        Func<string, DateTime> getLastWriteTimeUtc)
+    {
+        if (!string.Equals(Path.GetExtension(hwpPath), ".hwp", StringComparison.OrdinalIgnoreCase)) return null;
+        string? directory = Path.GetDirectoryName(Path.GetFullPath(hwpPath));
+        if (directory is null) return null;
+        string sibling = Path.Combine(directory, Path.GetFileNameWithoutExtension(hwpPath) + ".hwpx");
+        if (!exists(sibling)) return null;
+        try
+        {
+            if (getLastWriteTimeUtc(sibling) > getLastWriteTimeUtc(Path.GetFullPath(hwpPath))) return sibling;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        return null;
+    }
+
+    /// <summary>E-1: 형제 HWPX 경고 문구. 판정 결과(Kind)는 바꾸지 않는다.</summary>
+    public static string FormatSiblingHwpxWarning(string siblingHwpxPath) =>
+        $"같은 폴더에 더 최근에 저장된 '{Path.GetFileName(siblingHwpxPath)}'이 있습니다. " +
+        "이 문서를 고정한 없이 연 한글에서 편집·저장했다면 내용이 그 HWPX에 있을 수 있습니다. " +
+        "필요하면 [HWPX → HWP 변환…]으로 HWP를 되찾으세요.";
+
+    /// <summary>E-1: HWPX 후보일 때 변환 연결 문구.</summary>
+    public const string HwpxConvertHint =
+        "이 HWPX를 HWP로 되돌리려면 [HWPX → HWP 변환…]을 쓰세요. 출력은 같은 폴더에 겹치지 않는 이름으로 제안됩니다.";
+
+    /// <summary>
+    /// E-1: 형식 확인 문구에 형제 HWPX 경고와 변환 연결을 덧붙인다.
+    /// 판정 결과(Kind)와 CLI 종료 코드는 바꾸지 않는다.
+    /// </summary>
+    public static string AppendVerifyHints(string baseNote, Inspection.SavedFileKind kind, string path,
+        Func<string, bool> exists, Func<string, DateTime> getLastWriteTimeUtc)
+    {
+        string note = baseNote;
+        string? sibling = kind == Inspection.SavedFileKind.HwpCandidate
+            ? FindNewerSiblingHwpx(path, exists, getLastWriteTimeUtc)
+            : null;
+        if (sibling is not null) note = JoinStatus(note, FormatSiblingHwpxWarning(sibling));
+        if (sibling is not null || kind == Inspection.SavedFileKind.HwpxCandidate)
+            note = JoinStatus(note, HwpxConvertHint);
+        return note;
+    }
+
+    /// <summary>E-3: 임시 폴더(ZIP 미리보기 등)에서 실행 중인지. 차단은 아니고 확인용이다.</summary>
+    public static bool IsTemporaryLaunchLocation(string launcherExecutablePath, string tempPath)
+    {
+        try
+        {
+            string exe = Path.GetFullPath(launcherExecutablePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string temp = Path.GetFullPath(tempPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return exe.StartsWith(temp + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>E-3: 임시 폴더 실행 경고 문구.</summary>
+    public const string TemporaryLaunchWarning =
+        "지금 런처가 임시 폴더에서 실행 중입니다. 이 상태로 바탕화면 아이콘이나 문서 더블클릭 연동을 만들면 " +
+        "임시 폴더가 정리된 뒤 끊어집니다. 압축을 푼 고정 폴더(예: %LOCALAPPDATA%\\Programs\\HwpSaveHook)에서 실행한 뒤 다시 시도하세요.";
+
+    /// <summary>E-6: 시작 메뉴 바로가기 이름(버전 중립).</summary>
+    public const string StartMenuShortcutName = "한글 (HWP 저장).lnk";
+
+    /// <summary>E-6: 시작 메뉴 바로가기 상태 문구.</summary>
+    public static string DescribeStartMenuShortcut(IntegrationStatus state) => state switch
+    {
+        IntegrationStatus.Enabled =>
+            "시작 메뉴에 '한글 (HWP 저장)'이 있습니다. Windows 검색에서 찾아 열 수 있고, 우클릭으로 작업 표시줄에 고정할 수 있습니다.",
+        IntegrationStatus.PointsElsewhere =>
+            "시작 메뉴 항목이 다른 위치의 런처를 가리킵니다. [다시 만들기]로 고쳐 주세요.",
+        _ => "시작 메뉴에 '한글 (HWP 저장)'을 만듭니다. 원래 한글 대신 고정 적용 한글을 습관적으로 실행할 수 있습니다.",
+    };
+
+    /// <summary>E-4: 목록 캐시와 마지막 시도 시각이 아직 유효하면 온라인 갱신을 건너뛴다.</summary>
+    public static bool ShouldSkipCatalogRefresh(DateTime? cacheWrittenUtc, DateTime? lastAttemptUtc,
+        DateTime nowUtc, TimeSpan? window = null)
+    {
+        TimeSpan span = window ?? TimeSpan.FromMinutes(10);
+        return (cacheWrittenUtc is not null && nowUtc - cacheWrittenUtc < span) ||
+               (lastAttemptUtc is not null && nowUtc - lastAttemptUtc < span);
+    }
+
+    /// <summary>E-5: 일반 모드 확인 결정을 짧게 재사용하기 위한 기록.</summary>
+    public sealed record NormalModeDecision(string BuildSha, string Choice, DateTime DecidedUtc);
+
+    /// <summary>E-5: 같은 빌드의 최근 결정을 재사용하면 true. 취소 결정은 공유하지 않는다.</summary>
+    public static bool ShouldReuseNormalModeDecision(NormalModeDecision? stored, string? currentSha,
+        DateTime nowUtc, TimeSpan? lifetime = null)
+    {
+        if (stored is null || currentSha is null) return false;
+        if (!string.Equals(stored.BuildSha, currentSha, StringComparison.OrdinalIgnoreCase)) return false;
+        // 손상·조작된 파일의 임의 문자열이 유효한 답변으로 재사용되지 않게 허용값만 받는다.
+        if (!string.Equals(stored.Choice, "open-normal", StringComparison.Ordinal) &&
+            !string.Equals(stored.Choice, "try-build", StringComparison.Ordinal)) return false;
+        return (nowUtc - stored.DecidedUtc) < (lifetime ?? TimeSpan.FromSeconds(60));
+    }
 }

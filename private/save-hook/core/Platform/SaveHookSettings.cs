@@ -274,6 +274,33 @@ public static class SaveHookSettings
         WriteSettingAtomic(GetConversionAlertAckFilePath(settingsDirectory),
             utc.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture), settingsDirectory);
 
+    // ----------------------------------------------------------------------------------------------
+    // E-4: 온라인 검증 목록 갱신 시도 시각(성공·실패 공통). 실패해도 매 실행마다 네트워크를
+    // 기다리지 않게 네거티브 캐시로 쓴다. 목록 캐시와 별도 파일이라 만료·서명 검증에 닿지 않는다.
+    // ----------------------------------------------------------------------------------------------
+
+    public static string GetCatalogRefreshAttemptFilePath(string? settingsDirectory = null) =>
+        Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "catalog-refresh-attempt.txt");
+
+    public static DateTime? ReadCatalogRefreshAttempt(string? settingsDirectory = null)
+    {
+        try
+        {
+            string text = ReadSettingText(GetCatalogRefreshAttemptFilePath(settingsDirectory)).Trim();
+            return DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                out DateTime value) ? value : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return null;
+        }
+    }
+
+    public static void WriteCatalogRefreshAttempt(DateTime utc, string? settingsDirectory = null) =>
+        WriteSettingAtomic(GetCatalogRefreshAttemptFilePath(settingsDirectory),
+            utc.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture), settingsDirectory);
+
     internal static string GetPathPreferenceFilePath(string? settingsDirectory = null) =>
         Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "hwp-path-preference.txt");
 
@@ -452,6 +479,38 @@ public static class SaveHookSettings
 
     internal static bool IsTransientReplaceError(IOException error) =>
         (error.HResult & 0xffff) is 2 or 32 or 80 or 183 or 1175 or 1176 or 1177;
+
+    // ----------------------------------------------------------------------------------------------
+    // E-5: 일반 모드 확인 결정(빌드 SHA + 선택 + 시각). 여러 문서를 동시에 열 때 확인 창을 한 번만 묻는다.
+    // "cancel"은 공유하지 않으므로 호출자가 기록하지 않는다. 수명은 판정 쪽(기본 60초)에서 검사한다.
+    // ----------------------------------------------------------------------------------------------
+
+    public static string GetNormalModeDecisionFilePath(string? settingsDirectory = null) =>
+        Path.Combine(settingsDirectory ?? DefaultSettingsDirectory, "normal-mode-decision.txt");
+
+    public static (string BuildSha, string Choice, DateTime DecidedUtc)? ReadNormalModeDecision(
+        string? settingsDirectory = null)
+    {
+        try
+        {
+            string text = ReadSettingText(GetNormalModeDecisionFilePath(settingsDirectory)).Trim();
+            string[] parts = text.Split('|');
+            if (parts.Length != 3) return null;
+            if (!DateTime.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                    out DateTime decided)) return null;
+            return (parts[0], parts[1], decided);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return null;
+        }
+    }
+
+    public static void WriteNormalModeDecision(string buildSha, string choice, DateTime decidedUtc,
+        string? settingsDirectory = null) =>
+        WriteSettingAtomic(GetNormalModeDecisionFilePath(settingsDirectory),
+            $"{buildSha}|{choice}|{decidedUtc.ToUniversalTime():o}", settingsDirectory);
 
     private static bool IsReadOnlyFile(string path)
     {

@@ -212,6 +212,16 @@
                                        Margin="0,2,0,0" TextWrapping="Wrap" FontSize="12.5" />
                         </StackPanel>
                     </DockPanel>
+                    <DockPanel LastChildFill="True" Margin="0,12,0,0">
+                        <Button x:Name="StartMenuButton" DockPanel.Dock="Right" Margin="12,0,0,0"
+                                Content="만들기" Click="StartMenu_Click" Style="{StaticResource LauncherButton}"
+                                MinWidth="105" VerticalAlignment="Center" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="시작 메뉴 항목" FontWeight="SemiBold" />
+                            <TextBlock x:Name="StartMenuStatus" Foreground="{StaticResource Muted}"
+                                       Margin="0,2,0,0" TextWrapping="Wrap" FontSize="12.5" />
+                        </StackPanel>
+                    </DockPanel>
                 </StackPanel>
             </Border>
 
@@ -227,6 +237,9 @@
                 <Button x:Name="SelfTestButton" Content="저장 자가 진단…" Click="SelfTest_Click"
                         Style="{StaticResource SmallButton}" Margin="0,0,7,7"
                         ToolTip="고른 .hwp 문서의 복사본을 HWP 저장 고정으로 열어, 저장한 결과가 HWP로 남는지 자동으로 판정합니다. 한컴 업데이트 뒤 한 번 확인하세요." />
+                <Button x:Name="CopyBuildInfoButton" Content="빌드 정보 복사" Click="CopyBuildInfo_Click"
+                        Style="{StaticResource SmallButton}" Margin="0,0,7,7"
+                        ToolTip="검증 목록에 없는 한글을 쓰는 경우, 제보에 필요한 빌드 정보를 설치 경로 없이 클립보드에 복사합니다." />
                 <Button x:Name="UpdateButton" Content="업데이트 확인" Click="Update_Click"
                         Style="{StaticResource SmallButton}" Margin="0,0,7,7" />
             </WrapPanel>

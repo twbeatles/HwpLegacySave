@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security;
@@ -36,7 +37,7 @@ internal static class SettingsCommands
         "       hwp-save-hook mode on|off\n" +
         "       hwp-save-hook compatible on|off\n" +
         "       hwp-save-hook verify FILE\n" +
-        "       hwp-save-hook shortcut create|remove [--launcher HwpSaveHook.exe] [--shortcut FILE.lnk]\n" +
+        "       hwp-save-hook shortcut create|remove [--launcher HwpSaveHook.exe] [--shortcut FILE.lnk|--start-menu]\n" +
         "       hwp-save-hook associate on|off [--launcher HwpSaveHook.exe]\n" +
         "       hwp-save-hook approve-build|revoke-build SHA256|--hwp Hwp.exe";
 
@@ -273,12 +274,14 @@ internal static class SettingsCommands
             SavedFileKind.HwpxCandidate => "hwpx",
             _ => "unknown",
         };
+        string note = LauncherWindowController.AppendVerifyHints(result.Note, result.Kind,
+            args[0], File.Exists, File.GetLastWriteTimeUtc);
         InstallDiagnostics.WriteJson(new JsonObject
         {
             ["command"] = "verify",
             ["file"] = Path.GetFullPath(args[0]),
             ["format"] = kind,
-            ["note"] = result.Note,
+            ["note"] = note,
         });
         // 0: HWP 5, 4: HWPX, 3: 판별 불가. 스크립트가 저장 결과를 바로 판정할 수 있게 한다.
         return result.Kind switch
@@ -291,13 +294,29 @@ internal static class SettingsCommands
 
     private static int Shortcut(string[] args)
     {
+        // E-6: --start-menu면 시작 메뉴 항목을 대상으로 한다. --shortcut과 함께 쓸 수 없다.
+        bool startMenu = false;
+        var filtered = new System.Collections.Generic.List<string>();
+        foreach (string part in args)
+        {
+            if (part == "--start-menu") startMenu = true;
+            else filtered.Add(part);
+        }
+        args = filtered.ToArray();
+        if (startMenu && args.Any(part => part == "--shortcut"))
+            return UsageError("Usage: hwp-save-hook shortcut create|remove [--launcher HwpSaveHook.exe] [--shortcut FILE.lnk|--start-menu]");
+
         if (args.Length < 1 || args[0] is not ("create" or "remove") ||
             !TryParseOptions(args, 1, allowShortcut: true, out string? launcherOption, out string? shortcutOption))
-            return UsageError("Usage: hwp-save-hook shortcut create|remove [--launcher HwpSaveHook.exe] [--shortcut FILE.lnk]");
+            return UsageError("Usage: hwp-save-hook shortcut create|remove [--launcher HwpSaveHook.exe] [--shortcut FILE.lnk|--start-menu]");
 
-        string shortcut = Path.GetFullPath(shortcutOption ?? WindowsIntegration.GetDesktopShortcutPath());
+        string shortcut = Path.GetFullPath(shortcutOption ?? (startMenu
+            ? WindowsIntegration.GetStartMenuShortcutPath()
+            : WindowsIntegration.GetDesktopShortcutPath()));
         string launcher = ResolveLauncher(launcherOption);
         string status = "created";
+        // E-3: 임시 폴더 실행이면 JSON에 경고한다. 차단은 하지 않는다(GUI는 확인 창).
+        bool temporaryLauncher = WindowsIntegration.IsTemporaryInstallPath(launcher);
         if (args[0] == "remove")
         {
             // GUI [삭제]와 같은 기준: 이 런처(--launcher)를 가리키는 --open 바로가기(.lnk)만 지운다.
@@ -337,6 +356,9 @@ internal static class SettingsCommands
             ["status"] = status,
             ["shortcut"] = shortcut,
             ["launcher"] = launcher,
+            ["startMenu"] = startMenu,
+            ["temporaryLauncher"] = temporaryLauncher,
+            ["note"] = temporaryLauncher && status == "created" ? LauncherWindowController.TemporaryLaunchWarning : null,
         });
         return 0;
     }
@@ -364,12 +386,15 @@ internal static class SettingsCommands
             WindowsIntegration.DisableFileAssociation(settings, classesPrefix);
         }
         IntegrationStatus status = WindowsIntegration.GetFileAssociationStatus(launcher, classesPrefix);
+        bool temporaryLauncher = enable && WindowsIntegration.IsTemporaryInstallPath(launcher);
         InstallDiagnostics.WriteJson(new JsonObject
         {
             ["command"] = "associate",
             ["status"] = enable ? "enabled" : "disabled",
             ["association"] = FormatStatus(status),
             ["launcher"] = launcher,
+            ["temporaryLauncher"] = temporaryLauncher,
+            ["note"] = temporaryLauncher ? LauncherWindowController.TemporaryLaunchWarning : null,
         });
         return 0;
     }

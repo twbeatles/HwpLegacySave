@@ -33,6 +33,7 @@ public partial class MainWindow
         private bool _isUpdatingUi;
         private IntegrationStatus _shortcutState;
         private IntegrationStatus _assocState;
+        private IntegrationStatus _startMenuState;
         private CancellationTokenSource? _observation;
 
         private readonly CancellationTokenSource _shutdown = new();
@@ -191,6 +192,8 @@ public partial class MainWindow
             UpdateButton.IsEnabled = !_busy;
             ExportButton.IsEnabled = !_busy;
             SelfTestButton.IsEnabled = !_busy && _plan is not null;
+            StartMenuButton.IsEnabled = !_busy;
+            CopyBuildInfoButton.IsEnabled = !_busy;
             ApproveBuildButton.IsEnabled = !_busy;
             ChangePathButton.IsEnabled = !_busy;
             RefreshPathEditor();

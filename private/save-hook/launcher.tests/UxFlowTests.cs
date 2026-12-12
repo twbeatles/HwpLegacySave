@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading.Tasks;
 using HwpSaveHook.Launcher.Discovery;
 using HwpSaveHook.Launcher.Execution;
+using HwpSaveHook.Launcher.Inspection;
 using HwpSaveHook.Launcher.Platform;
 
 namespace HwpSaveHook.Launcher.Tests;
@@ -132,6 +134,118 @@ internal static class UxFlowTests
                 LauncherWindowController.DescribeRunningHangul(RunningHangulState.Pending)!,
                 LauncherWindowController.DescribeRunningHangul(RunningHangulState.Unknown)!,
             }, text => text.Contains("HWP 저장 고정") && !text.Contains("저장 모드")));
+
+        // E-2: 겹치지 않는 변환 기본 이름.
+        h.Check("export name: no clash keeps the base name",
+            LauncherWindowController.SuggestExportPath(@"C:\doc\보고서.hwpx", _ => false)
+                .EndsWith(@"보고서 (HWP 변환).hwp", StringComparison.Ordinal));
+        h.Check("export name: one clash adds no number, two clashes add a number",
+            LauncherWindowController.SuggestExportPath(@"C:\doc\보고서.hwpx",
+                path => path.EndsWith("보고서 (HWP 변환).hwp", StringComparison.Ordinal))
+                .EndsWith("보고서 (HWP 변환 2).hwp", StringComparison.Ordinal));
+
+        // N-2: 여러 파일은 서로 겹치지 않게 예약한다.
+        {
+            var plan = LauncherWindowController.SuggestBatchExportPaths(
+                [@"C:\doc\a.hwpx", @"C:\doc\b.hwpx"], _ => false);
+            h.Check("batch export: each source gets its own destination",
+                plan.Count == 2 && plan[0].Destination.EndsWith("a (HWP 변환).hwp", StringComparison.Ordinal) &&
+                plan[1].Destination.EndsWith("b (HWP 변환).hwp", StringComparison.Ordinal) &&
+                !string.Equals(plan[0].Destination, plan[1].Destination, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // E-1: 형제 HWPX 경고와 변환 연결.
+        {
+            var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\doc\X.hwp", @"C:\doc\X.hwpx" };
+            var times = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase)
+            {
+                [@"C:\doc\X.hwp"] = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                [@"C:\doc\X.hwpx"] = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc),
+            };
+            string? sibling = LauncherWindowController.FindNewerSiblingHwpx(@"C:\doc\X.hwp",
+                files.Contains, path => times[path]);
+            string hinted = LauncherWindowController.AppendVerifyHints("HWP 5 형식 구조를 확인했습니다.",
+                SavedFileKind.HwpCandidate, @"C:\doc\X.hwp", files.Contains, path => times[path]);
+            string hintedHwpx = LauncherWindowController.AppendVerifyHints("HWPX 후보 형식(ZIP)으로 저장됐습니다.",
+                SavedFileKind.HwpxCandidate, @"C:\doc\X.hwpx", files.Contains, path => times[path]);
+            h.Check("verify: a newer sibling HWPX warns and links to conversion",
+                sibling is not null && hinted.Contains("X.hwpx") && hinted.Contains("[HWPX → HWP 변환") &&
+                hintedHwpx.Contains("[HWPX → HWP 변환"));
+            times[@"C:\doc\X.hwpx"] = new DateTime(2025, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+            string quiet = LauncherWindowController.AppendVerifyHints("HWP 5 형식 구조를 확인했습니다.",
+                SavedFileKind.HwpCandidate, @"C:\doc\X.hwp", files.Contains, path => times[path]);
+            h.Check("verify: an older sibling HWPX stays quiet",
+                LauncherWindowController.FindNewerSiblingHwpx(@"C:\doc\X.hwp", files.Contains, path => times[path]) is null &&
+                !quiet.Contains("X.hwpx") && !quiet.Contains("[HWPX → HWP 변환"));
+        }
+
+        // E-3: 임시 폴더 실행 판정.
+        h.Check("temp location: a launcher under %TEMP% warns, elsewhere stays quiet",
+            LauncherWindowController.IsTemporaryLaunchLocation(
+                Path.Combine(Path.GetTempPath(), "HwpSaveHook", "HwpSaveHook.exe"), Path.GetTempPath()) &&
+            !LauncherWindowController.IsTemporaryLaunchLocation(
+                @"C:\Programs\HwpSaveHook\HwpSaveHook.exe", Path.GetTempPath()));
+
+        // E-6: 시작 메뉴 상태 문구.
+        h.Check("start menu: status names search and pinning when enabled",
+            LauncherWindowController.DescribeStartMenuShortcut(IntegrationStatus.Enabled).Contains("Windows 검색") &&
+            LauncherWindowController.DescribeStartMenuShortcut(IntegrationStatus.PointsElsewhere).Contains("[다시 만들기]"));
+
+        // E-5: 확인 결정 재사용(취소는 공유하지 않음).
+        {
+            var stored = new LauncherWindowController.NormalModeDecision(new string('b', 64), "open-normal", DateTime.UtcNow);
+            h.Check("normal decision: the same build reuses a recent answer, cancel never does",
+                LauncherWindowController.ShouldReuseNormalModeDecision(stored, new string('b', 64), DateTime.UtcNow) &&
+                !LauncherWindowController.ShouldReuseNormalModeDecision(
+                    new LauncherWindowController.NormalModeDecision(new string('b', 64), "cancel", DateTime.UtcNow),
+                    new string('b', 64), DateTime.UtcNow) &&
+                !LauncherWindowController.ShouldReuseNormalModeDecision(stored, new string('c', 64), DateTime.UtcNow) &&
+                !LauncherWindowController.ShouldReuseNormalModeDecision(stored, new string('b', 64),
+                    DateTime.UtcNow.AddMinutes(5)));
+            // ISSUE-005: 허용 외 문자열은 재사용하지 않는다.
+            h.Check("normal decision: an unknown choice is never reused",
+                !LauncherWindowController.ShouldReuseNormalModeDecision(
+                    new LauncherWindowController.NormalModeDecision(new string('b', 64), "weird", DateTime.UtcNow),
+                    new string('b', 64), DateTime.UtcNow) &&
+                !LauncherWindowController.ShouldReuseNormalModeDecision(
+                    new LauncherWindowController.NormalModeDecision(new string('b', 64), "", DateTime.UtcNow),
+                    new string('b', 64), DateTime.UtcNow) &&
+                LauncherWindowController.ShouldReuseNormalModeDecision(
+                    new LauncherWindowController.NormalModeDecision(new string('b', 64), "try-build", DateTime.UtcNow),
+                    new string('b', 64), DateTime.UtcNow));
+        }
+
+        // ISSUE-003: 목록 캐시·시도 시각이 유효하면 갱신을 건너뛴다.
+        {
+            DateTime now = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc);
+            h.Check("refresh skip: a fresh cache or a fresh attempt skips the network",
+                LauncherWindowController.ShouldSkipCatalogRefresh(now.AddMinutes(-1), null, now) &&
+                LauncherWindowController.ShouldSkipCatalogRefresh(null, now.AddMinutes(-1), now) &&
+                !LauncherWindowController.ShouldSkipCatalogRefresh(now.AddMinutes(-11), now.AddMinutes(-11), now) &&
+                !LauncherWindowController.ShouldSkipCatalogRefresh(null, null, now));
+        }
+
+        // N-1: 제보용 보고에는 설치 경로가 들어가지 않는다.
+        // ISSUE-006: 제품명은 내장 목록 → 로컬 분석 순으로, 온라인 목록 제품을 쓰지 않는다.
+        {
+            var build = new HwpBuildInfo(HwpBuildKind.Managed, "13.0.0.4288", "한글 2024 기관용", true,
+                new Guid("e294e36a-628f-48ba-85ba-699e36a2a293"), "v4.0.30319", 0x0600008D, null)
+            {
+                TargetCalls = ["IsGovernmentProduct", "GetUniqueHwpxPath"],
+            };
+            h.Check("build report: product names prefer the known list, then local analysis",
+                BuildReport.ResolveProductName(
+                    new KnownHwpBuild(new string('d', 64), "목록 제품명", "1.0",
+                        new Guid("e294e36a-628f-48ba-85ba-699e36a2a293"), 0x0600008D), build) == "목록 제품명" &&
+                BuildReport.ResolveProductName(null, build) == "한글 2024 기관용" &&
+                BuildReport.ResolveProductName(null, build with { ProductName = null }) == "한글");
+            var entry = BuildReport.BuildCatalogEntry(new string('d', 64), build, "한글 2024 기관용");
+            var fields = BuildReport.BuildFields(new string('d', 64), build, null, false, "compatible-needs-opt-in");
+            string text = BuildReport.FormatHumanReadable(fields, entry);
+            h.Check("build report: no install path leaks into the shared text",
+                !text.Contains("Hwp.exe") && !text.Contains("Users") &&
+                text.Contains("targetToken: 0x0600008D") && text.Contains("catalogEntry.source: "));
+        }
         return Task.CompletedTask;
     }
 }

@@ -74,6 +74,16 @@ public static class WindowsIntegration
     public static string GetDesktopShortcutPath() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), DefaultShortcutName);
 
+    /// <summary>E-6: 시작 메뉴 바로가기 경로. 버전 표기 없이 고정한다.</summary>
+    public static string GetStartMenuShortcutPath(string? shortcutName = null) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
+            shortcutName ?? HwpSaveHook.Launcher.Execution.LauncherWindowController.StartMenuShortcutName);
+
+    /// <summary>E-3: 임시 폴더(ZIP 미리보기 등)에서 실행 중인지. 차단이 아니라 확인용이다.</summary>
+    public static bool IsTemporaryInstallPath(string launcherExecutablePath) =>
+        HwpSaveHook.Launcher.Execution.LauncherWindowController.IsTemporaryLaunchLocation(
+            launcherExecutablePath, Path.GetTempPath());
+
     public static void CreateShortcut(string shortcutPath, string launcherExePath, string? hwpExePath = null)
     {
         string fullShortcut = Path.GetFullPath(shortcutPath);

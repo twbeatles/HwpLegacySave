@@ -133,6 +133,16 @@ internal static class MaintenanceTests
                 File.WriteAllText(SaveHookSettings.GetModeFilePath(settingsDir), "corrupt");
                 h.Check("settings: corrupted mode is reported", !h.Try(() => SaveHookSettings.ReadHookEnabled(settingsDir)));
 
+                var attemptAt = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc);
+                h.Check("refresh attempt: no attempt at first",
+                    SaveHookSettings.ReadCatalogRefreshAttempt(settingsDir) is null);
+                SaveHookSettings.WriteCatalogRefreshAttempt(attemptAt, settingsDir);
+                h.Check("refresh attempt: write and read round-trip",
+                    SaveHookSettings.ReadCatalogRefreshAttempt(settingsDir) == attemptAt);
+                File.WriteAllText(SaveHookSettings.GetCatalogRefreshAttemptFilePath(settingsDir), "broken");
+                h.Check("refresh attempt: a broken file reads as no attempt",
+                    SaveHookSettings.ReadCatalogRefreshAttempt(settingsDir) is null);
+
                 // 감사 갭: 비정상 종료로 남은 설정 임시 파일은 다음 시작에서 정리된다. 최근 파일은 건드리지 않는다.
                 string tempSettings = Path.Combine(dir, "temp-settings");
                 Directory.CreateDirectory(tempSettings);

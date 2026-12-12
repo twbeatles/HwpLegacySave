@@ -226,27 +226,31 @@ DoSaveDocument
 
 - **빌드 변경 안내.** 설치 경로마다 마지막으로 본 빌드(`%LOCALAPPDATA%\HwpSaveHook\seen-builds.txt`)를 기록합니다. 빌드가 바뀌면 "이전 빌드 → 새 빌드"를 알립니다. 런처 창은 시작할 때 실행 중 한글·업데이트 결과·변환 경고 문구와 함께 보여 주고, 문서 더블클릭은 고정을 적용할 수 없어 묻는 확인 창에 함께 적습니다. 안내는 실제로 보여 준 뒤에만 "알림 완료"로 기록합니다. 확인 창 없이 열린 더블클릭(그대로 고정 적용, HWP 저장 고정 OFF 등)에서는 안내를 남겨 두었다가 다음에 런처 창을 열 때 보여 줍니다. 안내 전에 한 번 더 업데이트되면 처음 이전 빌드 이름을 유지합니다(`seen-builds.txt`의 넷째 칸, v1.7.0의 세 칸 기록은 알림 완료로 읽음).
 - **빌드별 실험 적용.** `compatible-needs-opt-in` 빌드는 런처의 **[이 빌드에 실험 적용]**이나 더블클릭 확인 창의 **[예]**로 그 빌드(SHA-256)에만 승인할 수 있습니다(`approved-builds.txt`, 최근 32개). 전역 스위치와 달리 한글이 다시 업데이트되면 새 빌드는 다시 묻습니다. CLI는 `approve-build`/`revoke-build`입니다.
+- **일반 모드 확인 1회화.** 미지원 빌드 확인에 답하면 빌드 SHA·선택·시각을 `normal-mode-decision.txt`에 남기고, 60초 안에 같은 빌드를 여는 다른 런처는 확인 창을 다시 띄우지 않습니다. 취소는 공유하지 않으며, 허용값(`open-normal`·`try-build`)이 아니면 기록이 없는 것으로 봅니다.
 - **실행 중 변환 감지.** 프로파일러는 대상 메서드를 막은 뒤에도 `ShowHwpxConvertedMessage`(HWPX 변환 안내)가 처음 실행(JIT)되는지 지켜봅니다. 실행되면 다른 경로로 HWPX 변환이 일어난 것이므로 로그에 `state=conversion-observed`를 남기고 한글 안에 경고 창을 띄웁니다(`HWP_SAVEHOOK_ALERT=0`이면 창 없이 기록만). 런처는 실행 중이면 바로, 문서 더블클릭처럼 런처가 먼저 끝난 경우에는 다음에 런처를 열 때 알립니다. 변환 안내는 실제로 변환해 저장했을 때만 불리고, 사용자가 직접 HWPX로 저장할 때는 불리지 않습니다(위 13.0.0.4288 정적 분석). `GetUniqueHwpxPath`는 4288에서 대상 메서드 안에서만 불리므로 따로 감시하지 않고, 다른 곳에서 부르면 실행 전에 `additional-conversion-path`로 거릅니다.
 - **강제 변환 표지 보강.** 대상 메서드가 없을 때 강제 변환 흔적을 찾는 이름에 `ShowHwpxConvertedMessage`와 리소스 문자열 `IDS_HwpxConvertDoneMsg`를 더했고, ASCII와 UTF-16 모두 찾습니다. `HncCertificationProxy`는 2024 `13.0.0.711`에도 있어 표지로 쓰지 않습니다.
 - **저장 자가 진단.** 런처의 **[저장 자가 진단…]**(CLI `self-test --file DOC.hwp`)은 고른 `.hwp`의 복사본을 `%LOCALAPPDATA%\HwpSaveHook\self-test\` 아래에 만들어 HWP 저장 고정으로 엽니다. 사용자가 저장하고 한글을 닫으면 복사본이 HWP 형식인지, 새 `.hwpx`가 생기지 않았는지, 변환 감지 기록이 없는지로 판정합니다. 원본은 바뀌지 않습니다. 이번 실행에서 HWP 저장 고정이 실행된 기록(`compiled`)이 없으면 HWP로 저장됐더라도 통과가 아니라 `hook-not-reached`로 판정합니다. 확인된 저장 경로를 거치지 않았다는 신호이기 때문입니다. `compiled`는 대상 메서드가 처음 불릴 때 한 번 기록되므로 저장 시각과 직접 대조하지는 않습니다(문서를 여는 중에 대상 메서드가 불리는 빌드라면 이 확인이 약해집니다). 한글이 이미 실행 중이거나 고정을 적용할 수 없는 빌드면 사본을 만들지 않고 멈춥니다. 통과하면 사본 폴더를 바로 지우고, 실패 판정의 사본은 확인용으로 남겼다가 14일이 지나면 다음 진단을 준비할 때 지웁니다. 강제 변환은 교육·공공기관용 에디션에서만 일어나므로, 결과 문구에 그 점을 함께 알립니다.
-- **서명된 온라인 검증 목록.** 런처 창을 열 때(새 버전 확인 뒤) `updates/verified-builds.json`을 받아 업데이트 매니페스트와 같은 공개키로 서명·만료(180일)를 확인하고, 캐시(`%LOCALAPPDATA%\HwpSaveHook\verified-builds.json`)보다 새로 발급된 것만 저장합니다. 목록에 있는 빌드는 런처를 다시 배포하지 않아도 실험 동의 없이 적용됩니다(`catalog-hash-match`). 이때도 파일에서 읽은 MVID·토큰·IL 지문이 목록과 같아야 하고, 프로파일러는 토큰·MVID를 확인하는 compatible 모드로 동작합니다. 받지 못하면 내장 목록만 씁니다.
+- **서명된 온라인 검증 목록.** 런처 창을 열 때(새 버전 확인 뒤) `updates/verified-builds.json`을 받아 업데이트 매니페스트와 같은 공개키로 서명·만료(180일)를 확인하고, 캐시(`%LOCALAPPDATA%\HwpSaveHook\verified-builds.json`)보다 새로 발급된 것만 저장합니다. 목록에 있는 빌드는 런처를 다시 배포하지 않아도 실험 동의 없이 적용됩니다(`catalog-hash-match`). 이때도 파일에서 읽은 MVID·토큰·IL 지문이 목록과 같아야 하고, 프로파일러는 토큰·MVID를 확인하는 compatible 모드로 동작합니다. 받지 못하면 내장 목록만 씁니다. 문서 더블클릭으로 미지원 빌드를 만나면 목록을 그 자리에서 최대 4초로 한 번 갱신하고, 성공하면 확인 없이 엽니다. 마지막 시도 시각(`catalog-refresh-attempt.txt`, 성공·실패 공통)이 10분 안에 있으면 네트워크 없이 건너뛰어 오프라인에서 매번 기다리지 않습니다.
 
 자가 진단 폴더에 다른 파일이나 하위 폴더가 있으면 그대로 보존합니다. 원본으로 다시 고른 문서가 이전 진단의 작업 폴더에 있으면 그 폴더도 이번 정리에서 건너뜁니다.
 
 ## 새 빌드를 검증 목록에 추가하는 방법
 
-1. 해당 한글이 설치된 PC에서 빌드 정보를 읽습니다. 실행 파일은 읽기만 합니다.
+1. 해당 한글이 설치된 PC에서 런처의 **[빌드 정보 복사]**를 누릅니다. 실행 파일은 읽기만 하고, 설치 경로는 복사 내용에 포함되지 않습니다. 개발용 CLI도 같은 조립을 씁니다(`hwp-save-hook inspect --hwp Hwp.exe`의 `catalogEntry`; 배포 ZIP에는 CLI가 없습니다).
 
-   ```powershell
-   dotnet private/save-hook/launcher/bin/Release/net10.0-windows/win-x64/hwp-save-hook.dll inspect --hwp "C:\Program Files (x86)\HNC\Office 2024\HOffice130\Bin\Hwp.exe"
-   ```
-
-   `kind`가 `managed`이고 `x86`과 `targetSemanticsMatch`가 `true`이면 후보입니다. `native`이면 지원할 수 없습니다. 여러 버전이 설치돼 있으면 `list`로 전체 설치본과 자동 선택 결과를 봅니다.
+   `kind`가 `managed`이고 `compatible`이 `true`이면 후보입니다. `native`이면 지원할 수 없습니다.
 2. 일반 실행(OFF)으로 대조군을 먼저 확인합니다. [다른 이름으로 저장]에서 HWP를 골랐을 때 HWPX로 바뀌는지 봅니다. 바뀌지 않으면 그 빌드는 런처가 필요 없습니다.
-3. GUI에서 **검증되지 않은 한글 버전에도 시도**를 켜고 [검증 기록](superpowers/specs/2026-11-26-hwp-save-hook-rejit-handoff.md)의 시험을 반복합니다. 빈 문서, 서식 문서, 기존 HWP 편집 저장, 명시적 HWPX 저장, OFF 대조군입니다. `tools/inspect_format.py`로 결과 형식을 검사합니다.
-4. 통과하면 두 방법 중 하나로 등록합니다. `inspect` 출력의 `catalogEntry`에 붙여 넣을 줄이 있습니다(구조 판정을 통과한 빌드에만 나옵니다).
+3. GUI에서 **검증되지 않은 한글 버전에도 시도**를 켜고 [검증 기록](superpowers/specs/2026-11-26-hwp-save-hook-rejit-handoff.md)의 시험을 반복합니다. 빈 문서, 서식 문서, 기존 HWP 편집 저장, 명시적 HWPX 저장, OFF 대조군입니다. 자가 진단 통과 뒤에는 결과 문구의 안내대로 [빌드 정보 복사]를 함께 보내면 목록 추가가 빨라집니다. `tools/inspect_format.py`로 결과 형식을 검사합니다.
+4. 통과하면 두 방법 중 하나로 등록합니다. 복사 내용의 `catalogEntry`에 붙여 넣을 줄이 있습니다(구조 판정을 통과한 빌드에만 나옵니다).
    - **런처 배포 없이:** `catalogEntry.source`를 `updates/verified-builds.txt`에 한 줄로 넣고 main에 올립니다. `.github/workflows/publish-builds.yml`이 서명해 `updates/verified-builds.json`을 게시합니다.
    - **다음 릴리스에 내장:** `catalogEntry.csharp`를 `private/save-hook/core/Execution/SaveHookLauncher.cs`의 `HwpBuildCatalog.Verified`에, `catalogEntry.targetH`를 `private/save-hook/profiler/Target.h`의 `VERIFIED_TARGETS`에 넣습니다. 두 곳이 어긋나면 테스트가 실패합니다.
 5. 검증 기록 문서에 시험 결과를 남깁니다.
 
-`inspect` 결과(JSON)를 이슈로 보내 주시면 목록 추가에 도움이 됩니다. 설치 경로(`hwp`)는 지우고 보내도 됩니다.
+붙여넣기는 [한글 빌드 검증 제보](../.github/ISSUE_TEMPLATE/build-report.yml) 양식을 씁니다. 목록에 들어간 빌드는 문서 더블클릭에서도 온라인 목록 즉석 확인으로 바로 적용되므로, 런처 창을 열지 않는 사용자도 혜택을 받습니다.
+
+### 제보 검토 기준 (L-1 운영 규칙)
+
+- 최소 확인: OFF 대조군 + 자가 진단 통과 + 위 3번의 저장 시험. 자가 진단 결과가 `compatible` 빌드에서 **통과**이고 구조 판정(`compatible: true`)과 `catalogEntry`가 있어야 목록 후보가 됩니다.
+- 등록은 제보자 2명 이상의 같은 빌드 보고 또는 유지보수자의 실기 확인 뒤에 합니다. 한 번의 제보만으로 넣지 않습니다.
+- 제보만 믿고 넣어도 런처는 구조·지문을 다시 판정하고 프로파일러가 토큰·MVID를 대조하므로, 위험은 "적용됐지만 저장 경로가 다른 빌드"로 한정됩니다. 이때는 실행 중 변환 감지가 안전망이 됩니다.
+- 제보 내용에 설치 경로·사용자 이름이 있으면 지우고 등록합니다. [빌드 정보 복사] 출력에는 기본으로 경로가 없습니다.

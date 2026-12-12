@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ using System.Windows;
 using HwpSaveHook.Launcher;
 using HwpSaveHook.Launcher.Discovery;
 using HwpSaveHook.Launcher.Execution;
+using HwpSaveHook.Launcher.Inspection;
 using HwpSaveHook.Launcher.Platform;
 using HwpSaveHook.Launcher.Update;
 using Microsoft.Win32;
@@ -203,12 +205,75 @@ public partial class MainWindow
                     ActivityStatus.Text = "한글이 이미 실행 중이라 자가 진단을 시작하지 않았습니다. 한글을 모두 닫은 뒤 다시 시도하세요.";
                     return;
                 }
-                ActivityStatus.Text = $"저장 자가 진단: {outcome.Message}";
+                // N-1: compatible 빌드에서 통과하면 검증 제보를 안내한다. 검증 빌드(Build 생략)는 제외한다.
+                if (outcome.Passed && plan.Build?.HasCompatibleTarget == true)
+                {
+                    ActivityStatus.Text = $"저장 자가 진단: {outcome.Message}\n" +
+                        "이 결과를 제보하면 검증 목록에 추가할 수 있습니다. [빌드 정보 복사]로 복사해 알려주세요.";
+                }
+                else
+                {
+                    ActivityStatus.Text = $"저장 자가 진단: {outcome.Message}";
+                }
                 if (!outcome.Passed && outcome.Verdict != SelfTestVerdict.NotSaved)
                 {
                     MessageBox.Show(this, outcome.Message + (outcome.EvidencePath is null ? ""
                             : $"\n\n확인한 파일: {outcome.EvidencePath}\n(자가 진단 사본은 {SaveSelfTest.Retention.Days}일 뒤 다음 진단 때 자동으로 지웁니다.)"),
                         Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            });
+        }
+
+        private async void CopyBuildInfo_Click(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            if (_plan is not LaunchPlan selected)
+            {
+                ActivityStatus.Text = "먼저 사용할 한글을 찾은 뒤 [빌드 정보 복사]를 누르세요.";
+                return;
+            }
+            await RunCancellableOperation(async token =>
+            {
+                ActivityStatus.Text = "빌드 정보를 준비하는 중입니다.";
+                try
+                {
+                    string text = await HwpInstallations.InspectWithTimeoutAsync(_ =>
+                    {
+                        // N-1: 설치 경로는 기본으로 뺀다. CLI inspect와 같은 조립을 쓴다.
+                        string? hash = SaveHookLauncher.TryHashFile(selected.HwpPath);
+                        HwpBuildInfo build = HwpBuildInspector.Inspect(selected.HwpPath);
+                        KnownHwpBuild? known = HwpBuildCatalog.Find(hash);
+                        var distributed = SignedBuildCatalog.LoadCachedBuilds();
+                        KnownHwpBuild? dist = known is null && hash is not null
+                            ? distributed.FirstOrDefault(entry =>
+                                string.Equals(entry.Sha256, hash, StringComparison.OrdinalIgnoreCase))
+                            : null;
+                        bool distMatch = dist is not null && SaveHookLauncher.MatchesDistributed(build, dist);
+                        string reason = known is not null ? "build-hash-match" :
+                            distMatch ? SaveHookLauncher.CatalogHashMatchReason :
+                            SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false).Reason;
+                        KnownHwpBuild? entry = BuildReport.BuildCatalogEntry(hash, build,
+                            BuildReport.ResolveProductName(known, build));
+                        var fields = BuildReport.BuildFields(hash, build, known, distMatch, reason);
+                        return BuildReport.FormatHumanReadable(fields, entry);
+                    }, cancellationToken: token);
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        Clipboard.SetText(text);
+                    }
+                    catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException or
+                                                              System.Runtime.InteropServices.COMException)
+                    {
+                        // 다른 프로그램이 클립보드를 잡고 있으면 SetText가 실패한다. async void 크래시 대신 안내한다.
+                        ActivityStatus.Text = "클립보드를 지금 사용하지 못했습니다. 다른 프로그램의 복사가 끝나면 다시 [빌드 정보 복사]를 눌러주세요.";
+                        return;
+                    }
+                    ActivityStatus.Text = "빌드 정보를 클립보드에 복사했습니다. 설치 경로는 포함되지 않았습니다. 이슈에 붙여 넣으면 검증 목록 추가에 씁니다.";
+                }
+                catch (TimeoutException)
+                {
+                    ActivityStatus.Text = "빌드 정보 확인이 지연됐습니다. 한글 파일을 읽을 수 있는지 확인한 뒤 다시 시도하세요.";
                 }
             });
         }

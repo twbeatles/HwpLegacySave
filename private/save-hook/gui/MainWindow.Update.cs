@@ -163,6 +163,7 @@ public partial class MainWindow
             if (repaired && !_busy) ActivityStatus.Text = "한컴 업데이트 등으로 풀려 있던 문서 더블클릭 연동을 다시 연결했습니다.";
 
             _shortcutState = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetDesktopShortcutPath(), launcherExe);
+            _startMenuState = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetStartMenuShortcutPath(), launcherExe);
             _assocState = WindowsIntegration.GetFileAssociationStatus(launcherExe);
             bool optedIn = WindowsIntegration.IsFileAssociationOptedIn();
 
@@ -173,6 +174,16 @@ public partial class MainWindow
                 _ => "만들기"
             };
             ShortcutStatus.Text = LauncherWindowController.DescribeShortcut(_shortcutState, WindowsIntegration.DefaultShortcutName);
+
+            StartMenuButton.Content = _startMenuState switch
+            {
+                IntegrationStatus.Enabled => "삭제",
+                IntegrationStatus.PointsElsewhere => "다시 만들기",
+                _ => "만들기"
+            };
+            StartMenuStatus.Text = LauncherWindowController.DescribeStartMenuShortcut(_startMenuState);
+            StartMenuStatus.Foreground = (System.Windows.Media.Brush)FindResource(
+                _startMenuState == IntegrationStatus.PointsElsewhere ? "Warn" : "Muted");
 
             _isUpdatingUi = true;
             try
@@ -194,6 +205,14 @@ public partial class MainWindow
                 _shortcutState == IntegrationStatus.PointsElsewhere ? "Warn" : "Muted");
         }
 
+        private bool ConfirmTemporaryLaunch(string launcherExe)
+        {
+            if (!WindowsIntegration.IsTemporaryInstallPath(launcherExe)) return true;
+            return MessageBox.Show(this,
+                    LauncherWindowController.TemporaryLaunchWarning + "\n\n그래도 계속할까요?",
+                    Title, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+        }
+
         private void Shortcut_Click(object sender, RoutedEventArgs e)
         {
             if (_busy) return;
@@ -202,6 +221,8 @@ public partial class MainWindow
 
             try
             {
+                if (_shortcutState != IntegrationStatus.Enabled && !ConfirmTemporaryLaunch(launcherExe)) return;
+
                 if (_shortcutState == IntegrationStatus.Enabled)
                 {
                     WindowsIntegration.RemoveShortcut(shortcutPath);
@@ -222,11 +243,44 @@ public partial class MainWindow
             RefreshIntegrationStatus();
         }
 
+        private void StartMenu_Click(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            string shortcutPath = WindowsIntegration.GetStartMenuShortcutPath();
+            string launcherExe = WindowsIntegration.GetCurrentLauncherExecutablePath();
+
+            try
+            {
+                if (_startMenuState == IntegrationStatus.Enabled)
+                {
+                    WindowsIntegration.RemoveShortcut(shortcutPath);
+                    ActivityStatus.Text = "시작 메뉴 항목을 삭제했습니다.";
+                }
+                else
+                {
+                    if (!ConfirmTemporaryLaunch(launcherExe)) return;
+                    WindowsIntegration.CreateShortcut(shortcutPath, launcherExe, _plan?.HwpPath);
+                    ActivityStatus.Text = "시작 메뉴에 '한글 (HWP 저장)'을 만들었습니다. Windows 검색에서 찾아 열 수 있고, 우클릭으로 작업 표시줄에 고정할 수 있습니다.";
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or System.Runtime.InteropServices.COMException)
+            {
+                ActivityStatus.Text = $"시작 메뉴 항목을 처리하지 못했습니다. {error.Message}";
+            }
+
+            RefreshIntegrationStatus();
+        }
+
         private async void AssocChanged(object sender, RoutedEventArgs e)
         {
             if (_isUpdatingUi || _busy) return;
             bool enable = AssocSwitch.IsChecked == true;
             string launcherExe = WindowsIntegration.GetCurrentLauncherExecutablePath();
+            if (enable && !ConfirmTemporaryLaunch(launcherExe))
+            {
+                RefreshIntegrationStatus();
+                return;
+            }
 
             await RunOperation(async () =>
             {

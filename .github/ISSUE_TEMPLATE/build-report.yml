@@ -1,0 +1,52 @@
+name: 한글 빌드 검증 제보
+description: 새 한글 빌드의 HWP 저장 고정 검증 결과를 알려주세요. 온라인 검증 목록 추가에 씁니다.
+labels: [build-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        설치된 한글 실행 파일은 수정하지 않습니다. 런처의 **[빌드 정보 복사]**로 복사한 내용을 아래에 붙여 넣으세요.
+        설치 경로(`hwp`)는 복사 내용에 포함되지 않습니다.
+  - type: textarea
+    id: build-info
+    attributes:
+      label: 빌드 정보 (런처 [빌드 정보 복사] 붙여넣기)
+      description: sha256, fileVersion, product, kind, compatible, targetMethod, targetToken, mvid, verified, reason, catalogEntry 줄이 들어갑니다.
+      placeholder: |
+        sha256: ...
+        fileVersion: ...
+        catalogEntry.source: ...
+    validations:
+      required: true
+  - type: dropdown
+    id: selftest
+    attributes:
+      label: 저장 자가 진단 결과
+      options:
+        - 통과 (compatible 빌드에서 HWP 유지 확인)
+        - 미실시
+        - 실패 (아래에 설명)
+    validations:
+      required: true
+  - type: textarea
+    id: contrast
+    attributes:
+      label: OFF 대조군 (고정 끄고 저장한 결과)
+      description: HWPX로 바뀌는지, 원래 HWPX로 바꾸지 않는 빌드인지 적어주세요.
+      placeholder: 고정 OFF에서 기존 HWP 편집 저장 시 HWPX로 바뀝니다 / 바뀌지 않습니다
+    validations:
+      required: true
+  - type: textarea
+    id: manual
+    attributes:
+      label: 실기 확인 (빈 문서, 서식 문서, 기존 HWP 편집, 명시적 HWPX 저장)
+      placeholder: 어떤 문서를 어떻게 저장했고 결과가 어땠는지 간단히 적어주세요.
+    validations:
+      required: false
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: 확인
+      options:
+        - label: 붙여넣은 내용에 설치 경로·사용자 이름이 들어 있지 않음을 확인했습니다.
+          required: true

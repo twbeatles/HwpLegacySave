@@ -1,0 +1,41 @@
+name: CI
+
+# main push와 PR에서 Build-Local.ps1(프로파일러 빌드·프로브, GUI 게시·--smoke, 테스트)만 실행한다.
+# 비밀 키가 필요한 게시 단계는 태그 릴리스(release.yml)에서만 돈다.
+# 매니페스트 자동 게시 커밋([skip ci])은 건너뛴다.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    # pull_request 이벤트에는 head_commit이 없어 contains()가 실패하고 잡이 조용히 건너뛰어진다.
+    # PR에서는 항상 실행하고, push에서만 [skip ci]를 본다.
+    if: github.event_name == 'pull_request' || !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build and test
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -File ./Build-Local.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Build-Local.ps1 failed ($LASTEXITCODE)" }

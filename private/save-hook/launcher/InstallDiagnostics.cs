@@ -160,19 +160,15 @@ internal static class InstallDiagnostics
                 : null;
             bool distributedMatch = distributed is not null && SaveHookLauncher.MatchesDistributed(build, distributed);
             // 구조 판정을 통과한 빌드면 검증 목록 세 곳(온라인 목록 원본·C# 목록·Target.h)에 넣을 줄을 만들어 준다.
-            JsonObject? catalogEntry = null;
-            if (hash is not null && build.HasCompatibleTarget && build.Mvid is Guid mvid && build.TargetToken is int entryToken &&
-                build.AdditionalConversionCallers.Count == 0 && build.AppHostAssemblyPath is null)
+            // N-1: GUI [빌드 정보 복사]와 같은 조립(BuildReport)을 쓴다.
+            KnownHwpBuild? entry = BuildReport.BuildCatalogEntry(hash, build,
+                BuildReport.ResolveProductName(known, build));
+            JsonObject? catalogEntry = entry is null ? null : new JsonObject
             {
-                var entry = new KnownHwpBuild(hash.ToUpperInvariant(), known?.Product ?? build.ProductName ?? "한글",
-                    build.FileVersion ?? "0.0.0.0", mvid, entryToken);
-                catalogEntry = new JsonObject
-                {
-                    ["source"] = SignedBuildCatalog.FormatEntry(entry),
-                    ["csharp"] = HwpBuildCatalog.FormatCSharpEntry(entry),
-                    ["targetH"] = HwpBuildCatalog.FormatProfilerEntry(entry),
-                };
-            }
+                ["source"] = SignedBuildCatalog.FormatEntry(entry),
+                ["csharp"] = HwpBuildCatalog.FormatCSharpEntry(entry),
+                ["targetH"] = HwpBuildCatalog.FormatProfilerEntry(entry),
+            };
             return new JsonObject
             {
                 ["hwp"] = path,

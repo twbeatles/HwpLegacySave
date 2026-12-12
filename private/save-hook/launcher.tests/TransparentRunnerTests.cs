@@ -206,6 +206,79 @@ internal static class TransparentRunnerTests
         h.Check("transparent run: declining normal mode exits quietly without launching",
             declined.ExitCode == 0 && declined.NoticeMessage is null);
 
+        // E-4: 온라인 목록 갱신으로 후킹 가능해지면 확인 창 없이 연다.
+        {
+            string sha = new string('e', 64);
+            var unknown = UnhookedPlan() with
+            {
+                Reason = "target-not-found", ActualSha256 = sha, DistributedBuild = null,
+            };
+            int prompts = 0, launched = 0;
+            TransparentResult refreshed = await TransparentRunner.RunAsync([], Path.GetTempPath(),
+                new StubInteraction { NormalMode = (_, _) => { prompts++; return NormalModeChoice.OpenNormal; } },
+                Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(unknown, true, false, [])),
+                    launched: () => launched++) with
+                {
+                    TryRefreshCatalog = _ => true,
+                    ReplanAfterRefresh = _ => HookedPlan(),
+                    WaitRejitAsync = (_, _, _, _) => Task.FromResult(RejitStatus.Applied),
+                });
+            h.Check("transparent run: a refresh that enables the hook skips the dialog",
+                refreshed.ExitCode == 0 && prompts == 0 && launched == 1);
+        }
+
+        // E-4: 갱신 실패는 기존 확인 창으로 간다.
+        {
+            string sha = new string('f', 64);
+            var unknown = UnhookedPlan() with
+            {
+                Reason = "target-not-found", ActualSha256 = sha, DistributedBuild = null,
+            };
+            int prompts = 0;
+            TransparentResult fallback = await TransparentRunner.RunAsync([], Path.GetTempPath(),
+                new StubInteraction { NormalMode = (_, _) => { prompts++; return NormalModeChoice.Cancel; } },
+                Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(unknown, true, false, []))) with
+                {
+                    TryRefreshCatalog = _ => false,
+                });
+            h.Check("transparent run: a failed refresh still asks once",
+                fallback.ExitCode == 0 && prompts == 1);
+        }
+
+        // E-5: 최근 결정이 있으면 확인 창을 다시 띄우지 않고, 답을 기록한다.
+        {
+            string sha = new string('b', 64);
+            var unknown = UnhookedPlan() with
+            {
+                Reason = "target-not-found", ActualSha256 = sha, DistributedBuild = null,
+            };
+            int prompts = 0, launched = 0;
+            var writes = new List<(string Sha, string Choice)>();
+            TransparentResult reused = await TransparentRunner.RunAsync([], Path.GetTempPath(),
+                new StubInteraction { NormalMode = (_, _) => { prompts++; return NormalModeChoice.OpenNormal; } },
+                Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(unknown, true, false, [])),
+                    launched: () => launched++) with
+                {
+                    ReadNormalModeDecision = () =>
+                        new LauncherWindowController.NormalModeDecision(sha, "open-normal", DateTime.UtcNow),
+                    WriteNormalModeDecision = (s, c, _) => writes.Add((s, c)),
+                });
+            h.Check("transparent run: a recent normal-mode decision skips the dialog",
+                reused.ExitCode == 0 && prompts == 0 && launched == 1 && writes.Count == 0);
+
+            int prompts2 = 0;
+            var writes2 = new List<(string Sha, string Choice)>();
+            TransparentResult answered = await TransparentRunner.RunAsync([], Path.GetTempPath(),
+                new StubInteraction { NormalMode = (_, _) => { prompts2++; return NormalModeChoice.OpenNormal; } },
+                Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(unknown, true, false, []))) with
+                {
+                    WriteNormalModeDecision = (s, c, _) => writes2.Add((s, c)),
+                });
+            h.Check("transparent run: a fresh normal-mode answer is recorded for the next launcher",
+                answered.ExitCode == 0 && prompts2 == 1 && writes2.Count == 1 &&
+                writes2[0].Sha == sha && writes2[0].Choice == "open-normal");
+        }
+
         await Task.CompletedTask;
     }
 }
