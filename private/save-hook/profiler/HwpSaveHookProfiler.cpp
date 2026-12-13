@@ -150,10 +150,10 @@ public:
         if (m_workerDone) CloseHandle(m_workerDone);
         // Shutdown()이 실행되지 않은 초기 실패 경로에서만 여기서 m_info를 해제한다.
         // Shutdown()이 실행된 경우 m_info 해제는 Shutdown()이 안전하게 처리한다.
-        if (m_info && !m_shuttingDown.load(std::memory_order_acquire))
+        if (!m_shuttingDown.load(std::memory_order_acquire))
         {
-            m_info->Release();
-            m_info = nullptr;
+            ICorProfilerInfo4* info = m_info.exchange(nullptr, std::memory_order_acq_rel);
+            if (info) info->Release();
         }
     }
 
@@ -197,12 +197,14 @@ public:
         m_hasExpectedMvid = ReadExpectedMvid(&m_expectedMvid);
         m_alertEnabled = ReadAlertEnabled();
 
-        HRESULT hr = runtime->QueryInterface(__uuidof(ICorProfilerInfo4), (void**)&m_info);
+        ICorProfilerInfo4* info = nullptr;
+        HRESULT hr = runtime->QueryInterface(__uuidof(ICorProfilerInfo4), (void**)&info);
         if (FAILED(hr))
         {
             Log("Initialize: ICorProfilerInfo4 unavailable, hr=0x%08lX.", (ULONG)hr);
             return hr;
         }
+        m_info.store(info, std::memory_order_release);
 
         ICorProfilerInfo5* info5 = nullptr;
         hr = runtime->QueryInterface(__uuidof(ICorProfilerInfo5), (void**)&info5);
@@ -245,14 +247,14 @@ public:
             }
         }
 
-        if (m_info)
+        ICorProfilerInfo4* info = m_info.load(std::memory_order_acquire);
+        if (info)
         {
             Log("Shutdown%s.", safeToReleaseInfo ? "" : " (worker still active; skipping info release)");
             if (safeToReleaseInfo)
             {
-                ICorProfilerInfo4* info = m_info;
-                m_info = nullptr;
-                info->Release();
+                ICorProfilerInfo4* toRelease = m_info.exchange(nullptr, std::memory_order_acq_rel);
+                if (toRelease) toRelease->Release();
             }
         }
         return S_OK;
@@ -260,7 +262,7 @@ public:
 
     HRESULT STDMETHODCALLTYPE ModuleLoadFinished(ModuleID moduleId, HRESULT status) override
     {
-        if (FAILED(status) || !m_info || m_shuttingDown.load(std::memory_order_acquire) ||
+        if (FAILED(status) || !m_info.load(std::memory_order_acquire) || m_shuttingDown.load(std::memory_order_acquire) ||
             m_targetModule.load() || !VerifyTarget(moduleId))
         {
             return S_OK;
@@ -271,7 +273,7 @@ public:
         Log("ModuleLoadFinished: verified target module (moduleId=%p token=0x%08lX mode=%s).",
             (void*)moduleId, (ULONG)m_targetToken.load(), m_compatibleMode ? "compatible" : "verified");
 
-        m_workerDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!m_workerDone) m_workerDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         int idle = WorkerIdle;
         if (!m_workerState.compare_exchange_strong(idle, WorkerScheduled, std::memory_order_acq_rel))
         {
@@ -309,8 +311,9 @@ public:
     {
         ModuleID moduleId = 0;
         mdToken token = 0;
-        if (!m_targetModule.load() || !m_info ||
-            m_info->GetFunctionInfo(functionId, nullptr, &moduleId, &token) != S_OK)
+        ICorProfilerInfo4* info = m_info.load(std::memory_order_acquire);
+        if (!m_targetModule.load() || m_shuttingDown.load(std::memory_order_acquire) || !info ||
+            info->GetFunctionInfo(functionId, nullptr, &moduleId, &token) != S_OK)
         {
             return S_OK;
         }
@@ -468,9 +471,11 @@ public:
 private:
     bool VerifyTarget(ModuleID moduleId)
     {
+        ICorProfilerInfo4* info = m_info.load(std::memory_order_acquire);
+        if (!info) return false;
         WCHAR path[1024];
         ULONG length = 0;
-        if (m_info->GetModuleInfo(moduleId, nullptr, ARRAYSIZE(path), &length, path, nullptr) != S_OK ||
+        if (info->GetModuleInfo(moduleId, nullptr, ARRAYSIZE(path), &length, path, nullptr) != S_OK ||
             length == 0 || length > ARRAYSIZE(path))
         {
             return false;
@@ -482,7 +487,7 @@ private:
         // IID_IMetaDataImport from cor.h, which declares the IID without a __uuidof attribute.
         constexpr IID metadataImportId =
             { 0x7DAC8207, 0xD3AE, 0x4C75, { 0x9B, 0x67, 0x92, 0x80, 0x1A, 0x49, 0x7D, 0x44 } };
-        HRESULT hr = m_info->GetModuleMetaData(moduleId, ofRead, metadataImportId, (IUnknown**)&metadata);
+        HRESULT hr = info->GetModuleMetaData(moduleId, ofRead, metadataImportId, (IUnknown**)&metadata);
         if (hr != S_OK || !metadata)
         {
             Log("ModuleLoadFinished: Hwp.exe metadata unavailable, hr=0x%08lX.", (ULONG)hr);
@@ -663,8 +668,9 @@ private:
     {
         ModuleID moduleId = 0;
         mdToken token = 0;
-        return m_targetModule.load() && m_info &&
-            m_info->GetFunctionInfo(functionId, nullptr, &moduleId, &token) == S_OK &&
+        ICorProfilerInfo4* info = m_info.load(std::memory_order_acquire);
+        return m_targetModule.load() && !m_shuttingDown.load(std::memory_order_acquire) && info &&
+            info->GetFunctionInfo(functionId, nullptr, &moduleId, &token) == S_OK &&
             IsTarget(moduleId, token);
     }
 
@@ -675,7 +681,7 @@ private:
         if (profiler->m_workerState.compare_exchange_strong(expected, WorkerCallingRuntime, std::memory_order_acq_rel))
         {
             ModuleID moduleId = profiler->m_targetModule.load();
-            ICorProfilerInfo4* info = profiler->m_info;
+            ICorProfilerInfo4* info = profiler->m_info.load(std::memory_order_acquire);
             if (moduleId && info && !profiler->m_shuttingDown.load(std::memory_order_acquire))
             {
                 mdMethodDef method = profiler->m_targetToken.load();
@@ -710,7 +716,7 @@ private:
     };
 
     LONG m_refCount = 1;
-    ICorProfilerInfo4* m_info = nullptr;
+    std::atomic<ICorProfilerInfo4*> m_info{nullptr};
     std::atomic<ModuleID> m_targetModule{0};
     std::atomic<mdMethodDef> m_targetToken{mdMethodDefNil};
     std::atomic<int> m_workerState{WorkerIdle};

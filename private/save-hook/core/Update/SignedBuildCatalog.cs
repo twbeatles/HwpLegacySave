@@ -138,10 +138,9 @@ public static class SignedBuildCatalog
     {
         try
         {
-            string path = GetCachePath(settingsDirectory);
-            if (!File.Exists(path)) return null;
-            if (new FileInfo(path).Length > MaxCatalogBytes) return null;
-            return Verify(File.ReadAllText(path, Encoding.UTF8), publicKeyBase64 ?? UpdateInstaller.PublicKeyBase64, now);
+            string? json = ReadCatalogText(GetCachePath(settingsDirectory));
+            if (json is null) return null;
+            return Verify(json, publicKeyBase64 ?? UpdateInstaller.PublicKeyBase64, now);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException
                                       or FormatException or CryptographicException)
@@ -170,14 +169,50 @@ public static class SignedBuildCatalog
     {
         try
         {
-            string path = GetCachePath(settingsDirectory);
-            if (!File.Exists(path) || new FileInfo(path).Length > MaxCatalogBytes) return null;
-            return Verify(File.ReadAllText(path, Encoding.UTF8), key, DateTimeOffset.MinValue);
+            string? json = ReadCatalogText(GetCachePath(settingsDirectory));
+            if (json is null) return null;
+            return Verify(json, key, DateTimeOffset.MinValue);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException
                                       or FormatException or CryptographicException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// 캐시된 카탈로그 JSON을 삭제 공유(<see cref="FileShare.Delete"/>)로 읽는다.
+    /// 백그라운드 갱신(<see cref="Store"/>)이 <see cref="SaveHookSettings.WriteSettingAtomic"/>으로 파일을 교체하는 동안
+    /// 공유 위반으로 읽기가 실패하거나 교체가 막히지 않게 한다.
+    /// </summary>
+    private static string? ReadCatalogText(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using FileStream stream = SaveHookSettings.OpenSettingForRead(path);
+                if (stream.Length > MaxCatalogBytes) return null;
+                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                return reader.ReadToEnd();
+            }
+            catch (FileNotFoundException) when (attempt < 4 && SaveHookSettings.IsSettingReplacementInProgress(path))
+            {
+                Thread.Sleep(25 * (attempt + 1));
+            }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return null;
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(40 * (attempt + 1));
+            }
+            catch (UnauthorizedAccessException) when (attempt < 4)
+            {
+                // ReplaceFileW 교체 순간(STATUS_DELETE_PENDING)의 일시적 ACCESS_DENIED를 흡수한다.
+                Thread.Sleep(40 * (attempt + 1));
+            }
         }
     }
 

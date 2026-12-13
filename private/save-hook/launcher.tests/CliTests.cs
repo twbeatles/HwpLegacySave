@@ -422,6 +422,27 @@ internal static class CliTests
                 var help = await RunCli("--help");
                 h.Check("CLI help: lists the GUI-equivalent commands",
                     help.Code == 0 && help.Output.Contains("hwp-save-hook mode on|off") && help.Output.Contains("hwp-save-hook verify FILE"));
+
+                // --- 2026-12-13 감사 ISSUE-006 & CLI 공백 회귀 ---
+                var statusWithStartMenu = await RunCliEnv(settingsEnv, "status", "--launcher", launcherA);
+                h.Check("CLI status: reports startMenuShortcut alongside desktop shortcut",
+                    statusWithStartMenu.Code == 0 && statusWithStartMenu.Output.Contains("\"startMenuShortcut\":"));
+
+                string nonLink = Path.Combine(settingsDir, "not-a-shortcut.txt");
+                var badCreateShortcut = await RunCli("shortcut", "create", "--launcher", launcherA, "--shortcut", nonLink);
+                h.Check("CLI shortcut create: rejects non-.lnk targets",
+                    badCreateShortcut.Code == 2 && !File.Exists(nonLink));
+
+                var missingCatalogSource = await RunCli("builds-sign", "--source", Path.Combine(settingsDir, "missing.txt"),
+                    "--out", Path.Combine(settingsDir, "out.json"));
+                var missingCatalogVerify = await RunCli("builds-verify", "--catalog", Path.Combine(settingsDir, "missing.json"));
+                var badCatalogRefresh = await RunCliEnv(new Dictionary<string, string?>
+                {
+                    ["HWPSAVEHOOK_SETTINGS_DIR"] = settingsDir,
+                    ["HWPSAVEHOOK_BUILDS_URL"] = "http://invalid.local/verified-builds.json",
+                }, "builds-refresh");
+                h.Check("CLI builds-*: sign/verify file errors return exit 2 while builds-refresh failures return exit 5",
+                    missingCatalogSource.Code == 2 && missingCatalogVerify.Code == 2 && badCatalogRefresh.Code == 5);
             }
             finally
             {

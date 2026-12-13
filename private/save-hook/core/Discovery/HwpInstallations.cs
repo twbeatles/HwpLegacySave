@@ -76,7 +76,9 @@ public static class HwpInstallations
     }
 
     public static string? ChoosePreferred(IEnumerable<string> candidates, CancellationToken cancellationToken = default) =>
-        ChooseCandidate(candidates, SaveHookLauncher.DefaultExpectedSha256, cancellationToken);
+        ChooseCandidate(candidates, SaveHookLauncher.DefaultExpectedSha256, cancellationToken,
+            distributedBuilds: Update.SignedBuildCatalog.LoadCachedBuilds(),
+            x64ProfilerAvailable: SaveHookLauncher.HasX64Profiler());
 
     /// <summary>붙여넣은 실행 파일, 바로가기 또는 폴더를 실행 가능한 한글 경로로 변환한다.</summary>
     public static IReadOnlyList<string> ResolveInput(string input, CancellationToken cancellationToken = default)
@@ -138,7 +140,9 @@ public static class HwpInstallations
         IReadOnlyList<string> paths = (discover ?? FindAll)(cancellationToken);
         return RequiresPathChoice(paths, automatic)
             ? new(null, false, paths)
-            : new(ChoosePreferred(paths, cancellationToken), true, []);
+            : new(ChooseCandidate(paths, SaveHookLauncher.DefaultExpectedSha256, cancellationToken,
+                distributedBuilds: Update.SignedBuildCatalog.LoadCachedBuilds(settingsDirectory),
+                x64ProfilerAvailable: SaveHookLauncher.HasX64Profiler()), true, []);
     }
 
     internal static bool RequiresPathChoice(IReadOnlyList<string> paths, bool automatic)
@@ -162,10 +166,14 @@ public static class HwpInstallations
     }
 
     internal static string? ChooseCandidate(IEnumerable<string> candidates, string expectedSha256,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ChooseCandidate(candidates, expectedSha256, cancellationToken, distributedBuilds: null, x64ProfilerAvailable: false);
+
+    internal static string? ChooseCandidate(IEnumerable<string> candidates, string expectedSha256,
+        CancellationToken cancellationToken, IReadOnlyList<KnownHwpBuild>? distributedBuilds, bool x64ProfilerAvailable)
     {
-        // 검증된 빌드 → 대상 메서드 구조가 같은 빌드(2018·2020·2024 등) → 첫 실행 파일 순으로 고른다.
-        string? first = null, compatible = null;
+        // 내장 검증 빌드 → 서명된 온라인 검증 빌드 → 실제 적용 가능한 호환 빌드 → 첫 실행 파일 순으로 고른다.
+        string? first = null, distributed = null, compatible = null;
         foreach (string path in candidates.Distinct(PathComparer))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -176,12 +184,26 @@ public static class HwpInstallations
             {
                 return path;
             }
-            if (compatible is null && HwpBuildInspector.Inspect(path).HasCompatibleTarget)
+            if (distributed is not null && compatible is not null) continue;
+            HwpBuildInfo build = HwpBuildInspector.Inspect(path);
+            bool archSupported = build.IsX86 || (build.Is64BitManaged && x64ProfilerAvailable);
+            if (distributed is null && hash is not null && archSupported && distributedBuilds is { Count: > 0 })
+            {
+                KnownHwpBuild? catalogEntry = distributedBuilds.FirstOrDefault(entry =>
+                    string.Equals(entry.Sha256, hash, StringComparison.OrdinalIgnoreCase));
+                if (catalogEntry is not null && SaveHookLauncher.MatchesDistributed(build, catalogEntry))
+                {
+                    distributed = path;
+                    continue;
+                }
+            }
+            if (compatible is null && archSupported && build.HasCompatibleTarget &&
+                build.AdditionalConversionCallers.Count == 0 && build.AppHostAssemblyPath is null)
             {
                 compatible = path;
             }
         }
-        return compatible ?? first;
+        return distributed ?? compatible ?? first;
     }
 
     private static List<string> Discover(CancellationToken cancellationToken)

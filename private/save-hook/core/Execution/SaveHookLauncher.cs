@@ -174,6 +174,21 @@ public static class SaveHookLauncher
     public static string GetX64ProfilerPath(string x86ProfilerPath) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(x86ProfilerPath)) ?? ".", "x64", Path.GetFileName(x86ProfilerPath));
 
+    /// <summary>x86 프로파일러와 함께 64비트 프로파일러 DLL이 존재하는지 확인한다.</summary>
+    public static bool HasX64Profiler(string? x86ProfilerPath = null)
+    {
+        string x86 = Path.GetFullPath(x86ProfilerPath ?? DefaultProfilerPath);
+        return File.Exists(x86) && File.Exists(GetX64ProfilerPath(x86));
+    }
+
+    /// <summary>이 런처가 로드할 수 있는 자사 프로파일러 경로 목록(x86 기본, 존재하면 x64 포함).</summary>
+    internal static IReadOnlyList<string> GetExpectedProfilerPaths(string? x86ProfilerPath = null)
+    {
+        string x86 = Path.GetFullPath(x86ProfilerPath ?? DefaultProfilerPath);
+        string x64 = GetX64ProfilerPath(x86);
+        return File.Exists(x64) ? [x86, x64] : [x86];
+    }
+
     /// <summary>
     /// 이 Windows 사용자의 설정(빌드별 승인)과 서명된 온라인 검증 목록을 반영한 실행 계획.
     /// GUI·문서 더블클릭·CLI가 같은 판정을 쓰도록 한 곳에서 묶는다.

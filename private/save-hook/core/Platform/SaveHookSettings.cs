@@ -63,10 +63,39 @@ public static class SaveHookSettings
                 using var reader = new StreamReader(OpenSettingForRead(path));
                 return reader.ReadToEnd();
             }
+            catch (FileNotFoundException) when (attempt < 4 && IsSettingReplacementInProgress(path))
+            {
+                // ReplaceFileW 교체 찰나에 대상 이름이 잠시 사라진 경우 짧게 재시도한다.
+                System.Threading.Thread.Sleep(25 * (attempt + 1));
+            }
             catch (IOException error) when (attempt < 4 && error is not FileNotFoundException and not DirectoryNotFoundException)
             {
                 System.Threading.Thread.Sleep(40 * (attempt + 1));
             }
+            catch (UnauthorizedAccessException) when (attempt < 4)
+            {
+                // ReplaceFileW가 기존 파일을 교체하는 찰나(STATUS_DELETE_PENDING)에는 일시적 ACCESS_DENIED가 날 수 있다.
+                System.Threading.Thread.Sleep(40 * (attempt + 1));
+            }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="WriteSettingAtomic"/>의 <see cref="File.Replace(string, string, string?)"/>가 교체 중인지 확인한다.
+    /// 파일이 실제로 없는 정상 경로에서는 즉시 false를 돌려 불필요한 대기를 피한다.
+    /// </summary>
+    internal static bool IsSettingReplacementInProgress(string path)
+    {
+        if (File.Exists(path)) return true;
+        try
+        {
+            string? dir = Path.GetDirectoryName(path);
+            return dir is not null && Directory.Exists(dir) &&
+                   Directory.EnumerateFiles(dir, "setting-*.tmp").Any();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return false;
         }
     }
 
@@ -143,10 +172,11 @@ public static class SaveHookSettings
             string.Join("\n", builds.Skip(Math.Max(0, builds.Count - 32))) + "\n", settingsDirectory);
     }
 
-    /// <summary>승인을 취소한다. 지운 것이 있으면 true.</summary>
+    /// <summary>승인을 취소한다. 지운 것이 있으면 true. 같은 빌드의 최근 더블클릭 결정 캐시도 함께 지운다.</summary>
     public static bool RevokeBuild(string sha256, string? settingsDirectory = null)
     {
         string normalized = sha256.Trim().ToUpperInvariant();
+        ClearNormalModeDecisionIfMatches(normalized, settingsDirectory);
         List<string> builds = ReadApprovedBuilds(settingsDirectory).ToList();
         if (!builds.Remove(normalized)) return false;
         WriteSettingAtomic(GetApprovedBuildsFilePath(settingsDirectory),
@@ -511,6 +541,20 @@ public static class SaveHookSettings
         string? settingsDirectory = null) =>
         WriteSettingAtomic(GetNormalModeDecisionFilePath(settingsDirectory),
             $"{buildSha}|{choice}|{decidedUtc.ToUniversalTime():o}", settingsDirectory);
+
+    /// <summary>지정한 빌드의 일반 모드 결정 캐시가 남아 있으면 지운다. 실험 적용 취소 직후 60초 안에 재승인되는 것을 막는다.</summary>
+    public static void ClearNormalModeDecisionIfMatches(string buildSha, string? settingsDirectory = null)
+    {
+        try
+        {
+            var stored = ReadNormalModeDecision(settingsDirectory);
+            if (stored is null || !string.Equals(stored.Value.BuildSha, buildSha, StringComparison.OrdinalIgnoreCase))
+                return;
+            string path = GetNormalModeDecisionFilePath(settingsDirectory);
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { }
+    }
 
     private static bool IsReadOnlyFile(string path)
     {

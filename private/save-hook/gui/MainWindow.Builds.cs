@@ -251,7 +251,8 @@ public partial class MainWindow
                         bool distMatch = dist is not null && SaveHookLauncher.MatchesDistributed(build, dist);
                         string reason = known is not null ? "build-hash-match" :
                             distMatch ? SaveHookLauncher.CatalogHashMatchReason :
-                            SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false).Reason;
+                            SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false,
+                                x64ProfilerAvailable: SaveHookLauncher.HasX64Profiler()).Reason;
                         KnownHwpBuild? entry = BuildReport.BuildCatalogEntry(hash, build,
                             BuildReport.ResolveProductName(known, build));
                         var fields = BuildReport.BuildFields(hash, build, known, distMatch, reason);

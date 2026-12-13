@@ -90,7 +90,7 @@ public sealed record HwpBuildInfo(
     public string? AppHostAssemblyPath { get; init; }
 
     /// <summary>
-    /// 대상 메서드가 없는 x86 관리 빌드에서만 채운다. 기관용 HWPX 강제 저장 코드의 흔적이 있으면 true,
+    /// 대상 메서드가 없는 x86·64비트 관리 빌드에서만 채운다. 기관용 HWPX 강제 저장 코드의 흔적이 있으면 true,
     /// Hwp.exe와 에디션 모듈을 모두 읽었는데 없으면 false, 판단할 수 없으면 null.
     /// </summary>
     public bool? ForcedHwpxCode { get; init; }
@@ -283,7 +283,7 @@ public static class HwpBuildInspector
     private const long MaxModuleBytes = 64L * 1024 * 1024;
 
     /// <summary>
-    /// 대상 메서드가 없는 x86 관리 빌드에만 <see cref="HwpBuildInfo.ForcedHwpxCode"/>를 채운다.
+    /// 대상 메서드가 없는 x86·64비트 관리 빌드에만 <see cref="HwpBuildInfo.ForcedHwpxCode"/>를 채운다.
     /// 대상 메서드가 있거나 후킹할 수 없는 빌드는 기존 판정이 우선하므로 읽지 않는다.
     /// </summary>
     internal static HwpBuildInfo WithForcedHwpxCheck(HwpBuildInfo build, byte[] image, string hwpPath) =>

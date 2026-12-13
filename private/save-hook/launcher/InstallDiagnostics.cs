@@ -83,7 +83,8 @@ internal static class InstallDiagnostics
                     ["compatible"] = build.HasCompatibleTarget,
                     ["reason"] = known is not null ? "build-hash-match" :
                         distributedMatch ? SaveHookLauncher.CatalogHashMatchReason :
-                        SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false).Reason,
+                        SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false,
+                            x64ProfilerAvailable: SaveHookLauncher.HasX64Profiler()).Reason,
                     ["error"] = build.Error,
                 });
             }
@@ -197,7 +198,8 @@ internal static class InstallDiagnostics
                 ["forcedHwpxCode"] = build.ForcedHwpxCode,
                 ["reason"] = known is not null ? "build-hash-match" :
                     distributedMatch ? SaveHookLauncher.CatalogHashMatchReason :
-                    SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false).Reason,
+                    SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false,
+                        x64ProfilerAvailable: SaveHookLauncher.HasX64Profiler()).Reason,
                 ["error"] = build.Error,
                 ["catalogEntry"] = catalogEntry,
             };

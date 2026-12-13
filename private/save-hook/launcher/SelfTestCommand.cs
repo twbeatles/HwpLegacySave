@@ -83,7 +83,7 @@ internal static class SelfTestCommand
                 snapshot = SaveSelfTest.Prepare(file, workDir);
                 Console.Error.WriteLine($"Opened a copy of the document: {snapshot.CopyPath}");
                 Console.Error.WriteLine("Edit it a little, save it (Ctrl+S), then close Hangul. Waiting...");
-                outcome = SaveSelfTest.RunAsync(plan, snapshot, AppContext.BaseDirectory).GetAwaiter().GetResult();
+                outcome = SaveSelfTest.RunAsync(plan, snapshot, ResolveInstallDirectory(plan.ProfilerPath)).GetAwaiter().GetResult();
             }
             InstallDiagnostics.WriteJson(new JsonObject
             {
@@ -118,6 +118,31 @@ internal static class SelfTestCommand
         {
             InstallDiagnostics.WriteJson(new JsonObject { ["command"] = "self-test", ["status"] = "failed", ["error"] = error.Message });
             return 5;
+        }
+    }
+
+    /// <summary>
+    /// 프로파일러가 GUI 배포 폴더(<c>&lt;dir&gt;\profiler\HwpSaveHookProfiler.dll</c>) 안에 있을 때만
+    /// 그 배포 폴더의 업데이트 잠금을 잡는다. CLI 빌드 출력 폴더에는 잠금 파일을 만들지 않는다.
+    /// </summary>
+    internal static string? ResolveInstallDirectory(string? profilerPath)
+    {
+        if (string.IsNullOrWhiteSpace(profilerPath)) return null;
+        try
+        {
+            string? profilerDir = Path.GetDirectoryName(Path.GetFullPath(profilerPath));
+            if (profilerDir is null ||
+                !string.Equals(Path.GetFileName(profilerDir), "profiler", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            string? installDir = Path.GetDirectoryName(profilerDir);
+            if (installDir is null) return null;
+            return File.Exists(Path.Combine(installDir, "HwpSaveHook.exe")) ? installDir : null;
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
         }
     }
 }

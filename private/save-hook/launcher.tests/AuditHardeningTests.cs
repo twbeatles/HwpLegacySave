@@ -291,5 +291,198 @@ internal static class AuditHardeningTests
             WindowsIntegration.ShouldRejectAssociationForNonHangulDefault(hasExistingMapping: true, resolvedProgIdIsHangul: false) &&
             !WindowsIntegration.ShouldRejectAssociationForNonHangulDefault(hasExistingMapping: true, resolvedProgIdIsHangul: true) &&
             !WindowsIntegration.ShouldRejectAssociationForNonHangulDefault(hasExistingMapping: false, resolvedProgIdIsHangul: false));
+
+        // --- 2026-12-13 감사 ISSUE-001: RevokeBuild 시 normal-mode-decision.txt 무효화 및 재승인 차단 ---
+        {
+            string dir = h.NewTempDir();
+            try
+            {
+                string shaA = new('a', 64), shaB = new('b', 64);
+                SaveHookSettings.ApproveBuild(shaA, dir);
+                SaveHookSettings.WriteNormalModeDecision(shaA, "try-build", DateTime.UtcNow, dir);
+                h.Check("revoke cache: revoking matching build clears cached normal-mode decision",
+                    SaveHookSettings.RevokeBuild(shaA, dir) &&
+                    SaveHookSettings.ReadNormalModeDecision(dir) is null &&
+                    !SaveHookSettings.IsBuildApproved(shaA, dir));
+
+                SaveHookSettings.ApproveBuild(shaA, dir);
+                SaveHookSettings.WriteNormalModeDecision(shaB, "open-normal", DateTime.UtcNow, dir);
+                SaveHookSettings.RevokeBuild(shaA, dir);
+                h.Check("revoke cache: revoking one build keeps another build's cached decision",
+                    SaveHookSettings.ReadNormalModeDecision(dir) is { BuildSha: var kept } && kept == shaB);
+
+                // 취소 직후 60초 내 더블클릭: 캐시가 지워졌으므로 확인 창이 다시 뜨고, 취소하면 재승인되지 않는다.
+                SaveHookSettings.ApproveBuild(shaA, dir);
+                SaveHookSettings.WriteNormalModeDecision(shaA, "try-build", DateTime.UtcNow, dir);
+                SaveHookSettings.RevokeBuild(shaA, dir);
+                int prompts = 0, approvals = 0;
+                var optInPlan = new LaunchPlan(@"C:\HNC\Hwp.exe", false, SaveHookLauncher.CompatibleNeedsOptInReason,
+                    @"C:\App\profiler\HwpSaveHookProfiler.dll", SaveHookLauncher.ProfilerClsid, shaA,
+                    SaveHookLauncher.DefaultExpectedSha256, new Dictionary<string, string>(StringComparer.Ordinal));
+                var ops = new TransparentOperations(
+                    ResolveLaunchAsync: _ => Task.FromResult(new TransparentLaunchResolution(optInPlan, true, false, [])),
+                    ReadSettledStateAsync: (_, _) => Task.FromResult(RunningHangulState.None),
+                    ReadFinalStateAsync: (_, _) => Task.FromResult(RunningHangulState.None),
+                    WaitRejitAsync: (_, _, _, _) => Task.FromResult(RejitStatus.Applied),
+                    RepairAssociation: () => { },
+                    NewRejitLogPath: () => Path.Combine(dir, "hwp.log"),
+                    DeleteRejitLog: _ => { },
+                    WriteSelectedPath: _ => { },
+                    WriteAutomaticPath: () => { },
+                    ReadAutomaticPathEnabled: () => false,
+                    TryWriteDetectedPath: _ => { },
+                    WithChoiceLock: action => action(),
+                    HasPathPreference: () => true,
+                    Launch: (_, plan, _, _, _) => new TransparentLaunchResult(Process.GetCurrentProcess(), plan.Hooked))
+                {
+                    ReadNormalModeDecision = () => SaveHookSettings.ReadNormalModeDecision(dir) is var (s, c, d)
+                        ? new LauncherWindowController.NormalModeDecision(s, c, d) : null,
+                    WriteNormalModeDecision = (s, c, d) => SaveHookSettings.WriteNormalModeDecision(s, c, d, dir),
+                    ApproveBuild = plan => { approvals++; SaveHookSettings.ApproveBuild(shaA, dir); return plan with { Hooked = true }; },
+                };
+                TransparentResult afterRevoke = await TransparentRunner.RunAsync([], dir,
+                    new AuditCancelInteraction(() => prompts++), ops);
+                h.Check("revoke cache: double-click right after revoke prompts again and never auto-reapproves",
+                    afterRevoke.ExitCode == 0 && prompts == 1 && approvals == 0 && !SaveHookSettings.IsBuildApproved(shaA, dir));
+
+                // CanTryThisBuild가 false인 빌드에서는 try-build 캐시가 있더라도 재사용하지 않는다.
+                SaveHookSettings.WriteNormalModeDecision(shaA, "try-build", DateTime.UtcNow, dir);
+                prompts = 0;
+                var unsupportedPlan = optInPlan with { Reason = "target-not-found" };
+                var opsUnsupported = ops with
+                {
+                    ResolveLaunchAsync = _ => Task.FromResult(new TransparentLaunchResolution(unsupportedPlan, true, false, [])),
+                };
+                TransparentResult nonTry = await TransparentRunner.RunAsync([], dir,
+                    new AuditCancelInteraction(() => prompts++), opsUnsupported);
+                h.Check("revoke cache: cached try-build is ignored when the build is no longer opt-in eligible",
+                    nonTry.ExitCode == 0 && prompts == 1 && approvals == 0);
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+            }
+        }
+
+        // --- 2026-12-13 감사 ISSUE-002: 64비트 프로파일러 모듈 일치 판정 ---
+        {
+            string dir = h.NewTempDir();
+            try
+            {
+                string profDir = Path.Combine(dir, "profiler");
+                string prof64Dir = Path.Combine(profDir, "x64");
+                Directory.CreateDirectory(prof64Dir);
+                string x86Dll = Path.Combine(profDir, "HwpSaveHookProfiler.dll");
+                string x64Dll = Path.Combine(prof64Dir, "HwpSaveHookProfiler.dll");
+                string foreignDll = Path.Combine(dir, "other.dll");
+                File.WriteAllBytes(x86Dll, [0x4D, 0x5A, 0x01, 0x02]);
+                File.WriteAllBytes(x64Dll, [0x4D, 0x5A, 0x03, 0x04, 0x05]);
+                File.WriteAllBytes(foreignDll, [0x4D, 0x5A, 0xFF, 0xFE]);
+
+                IReadOnlyList<string> expected = SaveHookLauncher.GetExpectedProfilerPaths(x86Dll);
+                h.Check("profiler match: both x86 and x64 shipped profilers are accepted while foreign DLLs are rejected",
+                    expected.Count == 2 &&
+                    SaveHookLauncher.HasX64Profiler(x86Dll) &&
+                    HangulProcesses.MatchesExpectedProfiler(x86Dll, expected) &&
+                    HangulProcesses.MatchesExpectedProfiler(x64Dll, expected) &&
+                    !HangulProcesses.MatchesExpectedProfiler(foreignDll, expected));
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+            }
+        }
+
+        // --- 2026-12-13 감사 ISSUE-003: verified-builds.json 동시 읽기·쓰기(삭제 공유) ---
+        {
+            string dir = h.NewTempDir();
+            try
+            {
+                using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+                var pubParams = key.ExportParameters(false);
+                string pubKey = Convert.ToBase64String([.. pubParams.Q.X!, .. pubParams.Q.Y!]);
+                var build = new KnownHwpBuild(new string('C', 64), "한글 테스트", "13.0.0.9999", Guid.NewGuid(), 0x06000100);
+                var baseTime = new DateTimeOffset(2026, 12, 13, 0, 0, 0, TimeSpan.Zero);
+                string initialJson = SignedBuildCatalog.Sign([build], key, baseTime, 180);
+                SignedBuildCatalog.Store(initialJson, dir, baseTime.AddMinutes(1), pubKey);
+
+                bool replacedWhileOpen;
+                string cachePath = SignedBuildCatalog.GetCachePath(dir);
+                using (var held = new StreamReader(SaveHookSettings.OpenSettingForRead(cachePath)))
+                {
+                    string newerJson = SignedBuildCatalog.Sign([build], key, baseTime.AddSeconds(1), 180);
+                    try
+                    {
+                        replacedWhileOpen = SignedBuildCatalog.Store(newerJson, dir, baseTime.AddMinutes(1), pubKey);
+                    }
+                    catch (Exception) { replacedWhileOpen = false; }
+                    _ = held.ReadToEnd();
+                }
+                h.Check("catalog atomic: Store replaces verified-builds.json while a reader holds it open",
+                    replacedWhileOpen);
+
+                var errors = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                int nextSecond = 2;
+                var workers = new Task[6];
+                for (int w = 0; w < workers.Length; w++)
+                {
+                    int workerId = w;
+                    workers[w] = Task.Run(() =>
+                    {
+                        try
+                        {
+                            for (int i = 0; i < 30; i++)
+                            {
+                                if (workerId % 2 == 0)
+                                {
+                                    int seq = System.Threading.Interlocked.Increment(ref nextSecond);
+                                    string nextJson = SignedBuildCatalog.Sign([build], key, baseTime.AddSeconds(seq), 180);
+                                    SignedBuildCatalog.Store(nextJson, dir, baseTime.AddDays(1), pubKey);
+                                }
+                                else
+                                {
+                                    BuildCatalog? loaded = SignedBuildCatalog.LoadCached(dir, baseTime.AddDays(1), pubKey);
+                                    if (loaded is null || loaded.Builds.Count != 1)
+                                        errors.Enqueue("reader returned null or empty catalog during concurrent Store");
+                                }
+                            }
+                        }
+                        catch (Exception error)
+                        {
+                            errors.Enqueue($"{(workerId % 2 == 0 ? "writer" : "reader")}: {error.GetType().Name} {error.Message}");
+                        }
+                    });
+                }
+                await Task.WhenAll(workers);
+                foreach (string error in errors) Console.WriteLine($"        {error}");
+                h.Check("catalog atomic: concurrent LoadCached and Store succeed without null reads or sharing failures",
+                    errors.IsEmpty);
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+            }
+        }
+
+        // --- 2026-12-13 감사 ISSUE-004: 일괄 변환 CleanupWarning 보존 및 진행 순번 ---
+        {
+            string withWarning = LauncherWindowController.FormatBatchExportSummary(
+                done: 1, failures: ["bad.hwpx: 손상"], skipped: 1, cleanupWarning: HwpxExport.CleanupNotice);
+            string withoutWarning = LauncherWindowController.FormatBatchExportSummary(
+                done: 2, failures: [], skipped: 0, cleanupWarning: null);
+            h.Check("batch export: summary preserves CleanupWarning and formats progress by index",
+                withWarning.Contains("성공 1건") && withWarning.Contains("실패 1건") && withWarning.Contains("건너뜀 1건") &&
+                withWarning.Contains(HwpxExport.CleanupNotice) &&
+                !withoutWarning.Contains(HwpxExport.CleanupNotice) &&
+                LauncherWindowController.FormatBatchExportProgress(0, 3).Contains("(1/3)") &&
+                LauncherWindowController.FormatBatchExportProgress(1, 3).Contains("(2/3)"));
+        }
+    }
+
+    private sealed class AuditCancelInteraction(Action onNormalMode) : ITransparentInteraction
+    {
+        public (bool Confirmed, string? SelectedPath) ChooseInstallation(IReadOnlyList<string> choices) => (false, null);
+        public NormalModeChoice ConfirmNormalMode(string detail, bool canTryThisBuild) { onNormalMode(); return NormalModeChoice.Cancel; }
+        public bool ConfirmUnverifiedRunning(string reason) => false;
     }
 }

@@ -335,6 +335,20 @@ internal static class LauncherWindowController
         return result;
     }
 
+    /// <summary>N-2: 일괄 HWPX→HWP 변환 요약 문구. 오토메이션 종료 경고(cleanupWarning)가 있으면 누락하지 않고 덧붙인다.</summary>
+    public static string FormatBatchExportSummary(int done, IReadOnlyList<string> failures, int skipped,
+        string? cleanupWarning = null)
+    {
+        string summary = $"성공 {done}건" +
+            (failures.Count > 0 ? $", 실패 {failures.Count}건\n{string.Join("\n", failures)}" : "") +
+            (skipped > 0 ? $", 건너뜀 {skipped}건" : "");
+        return string.IsNullOrWhiteSpace(cleanupWarning) ? summary : summary + "\n" + cleanupWarning;
+    }
+
+    /// <summary>N-2: 일괄 변환의 현재 진행 문구. 앞선 파일이 실패해도 현재 처리 중인 순번(1부터 시작)을 정확히 표시한다.</summary>
+    public static string FormatBatchExportProgress(int currentIndex, int totalCount) =>
+        $"HWP 파일로 변환하는 중입니다 ({currentIndex + 1}/{totalCount}). 한글에서 파일 접근을 물으면 허용하세요.";
+
     /// <summary>E-1: .hwp와 같은 폴더·같은 이름이며 더 최근에 수정된 .hwpx 형제 파일.</summary>
     public static string? FindNewerSiblingHwpx(string hwpPath, Func<string, bool> exists,
         Func<string, DateTime> getLastWriteTimeUtc)

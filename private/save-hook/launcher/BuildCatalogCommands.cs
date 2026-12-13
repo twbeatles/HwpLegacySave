@@ -63,12 +63,19 @@ internal static class BuildCatalogCommands
                 _ => Refresh(),
             };
         }
-        catch (Exception error) when (error is ArgumentException or FormatException or IOException
+        catch (ArgumentException error)
+        {
+            Console.Error.WriteLine(error.Message);
+            return 2;
+        }
+        catch (Exception error) when (error is FormatException or IOException
                                       or UnauthorizedAccessException or CryptographicException or InvalidDataException
                                       or OverflowException or SecurityException or InvalidOperationException)
         {
             Console.Error.WriteLine(error.Message);
-            return error is IOException or InvalidOperationException ? 5 : 2;
+            // builds-refresh는 네트워크·서명·만료·캐시 저장 실패를 모두 런타임 실패(5)로 반환하고,
+            // builds-sign/builds-verify는 update-sign/update-verify와 같이 입력·검증 오류(2)로 통일한다.
+            return command == "builds-refresh" ? 5 : 2;
         }
     }
 

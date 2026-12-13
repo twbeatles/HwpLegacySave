@@ -106,14 +106,17 @@ public partial class MainWindow
             {
                 int done = 0, skipped = 0;
                 var failures = new List<string>();
-                foreach ((string src, string dst) in plan)
+                string? cleanupWarning = null;
+                for (int index = 0; index < plan.Count; index++)
                 {
+                    (string src, string dst) = plan[index];
                     token.ThrowIfCancellationRequested();
-                    ActivityStatus.Text = $"HWP 파일로 변환하는 중입니다 ({done + 1}/{plan.Count}). 한글에서 파일 접근을 물으면 허용하세요.";
+                    ActivityStatus.Text = LauncherWindowController.FormatBatchExportProgress(index, plan.Count);
                     try
                     {
                         var worker = new ProcessStartInfo(WindowsIntegration.GetCurrentLauncherExecutablePath());
-                        await HwpxExport.ExportAsync(src, dst, worker, token);
+                        HwpxExportResult result = await HwpxExport.ExportAsync(src, dst, worker, token);
+                        if (result.CleanupWarning is not null) cleanupWarning ??= result.CleanupWarning;
                         done++;
                     }
                     catch (HangulAlreadyRunningException)
@@ -121,14 +124,15 @@ public partial class MainWindow
                         // 지금까지 끝난 분량을 버리지 않고 요약에 남긴다.
                         skipped = plan.Count - done - failures.Count;
                         ActivityStatus.Text = "열려 있는 문서를 저장하고 한글을 모두 닫은 뒤 변환을 다시 시도하세요. " +
-                            FormatBatchSummary(done, failures, skipped);
+                            LauncherWindowController.FormatBatchExportSummary(done, failures, skipped, cleanupWarning);
                         return;
                     }
                     catch (HwpxExportCanceledException error)
                     {
                         // 취소와 함께 정리 불확실 안내가 온 경우 메시지를 살린다.
                         skipped = plan.Count - done - failures.Count;
-                        ActivityStatus.Text = "변환을 중단했습니다. " + FormatBatchSummary(done, failures, skipped) +
+                        ActivityStatus.Text = "변환을 중단했습니다. " +
+                            LauncherWindowController.FormatBatchExportSummary(done, failures, skipped) +
                             $"\n{error.Message}";
                         return;
                     }
@@ -136,7 +140,8 @@ public partial class MainWindow
                     {
                         // 바깥 취소 문구가 요약을 덮지 않게 여기서 끝내고 정상 복귀한다.
                         skipped = plan.Count - done - failures.Count;
-                        ActivityStatus.Text = "변환을 중단했습니다. " + FormatBatchSummary(done, failures, skipped);
+                        ActivityStatus.Text = "변환을 중단했습니다. " +
+                            LauncherWindowController.FormatBatchExportSummary(done, failures, skipped, cleanupWarning);
                         return;
                     }
                     catch (Exception error) when (error is InvalidDataException or IOException or InvalidOperationException)
@@ -144,14 +149,10 @@ public partial class MainWindow
                         failures.Add($"{Path.GetFileName(src)}: {error.Message}");
                     }
                 }
-                ActivityStatus.Text = "변환 완료: " + FormatBatchSummary(done, failures, skipped);
+                ActivityStatus.Text = "변환 완료: " +
+                    LauncherWindowController.FormatBatchExportSummary(done, failures, skipped, cleanupWarning);
             });
         }
-
-        private static string FormatBatchSummary(int done, List<string> failures, int skipped) =>
-            $"성공 {done}건" +
-            (failures.Count > 0 ? $", 실패 {failures.Count}건\n{string.Join("\n", failures)}" : "") +
-            (skipped > 0 ? $", 건너뜀 {skipped}건" : "");
 
         private async void Verify_Click(object sender, RoutedEventArgs e)
         {

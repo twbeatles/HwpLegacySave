@@ -365,6 +365,25 @@ internal static class UpdateResilienceTests
             !x64Missing.Hooked && x64Missing.Reason == "unsupported-architecture" &&
             x64Ready.Hooked && x64Ready.Uses64BitProfiler &&
             x64Ready.ProfilerEnvironment["COR_PROFILER_PATH"] == SaveHookLauncher.GetX64ProfilerPath(Path.GetFullPath(profilerWithX64)));
+
+        // --- 2026-12-13 감사 ISSUE-005: 자동 선택 우선순위(온라인 검증 목록 > 적용 가능 호환 > 추가 변환 경로 차단 빌드) ---
+        {
+            string cleanHwp = WriteSyntheticHwp(h, new SyntheticShape("HwpFrame"));
+            string distHwp = WriteSyntheticHwp(h, new SyntheticShape("HwpDocumentFrame"));
+            string distSha = SaveHookLauncher.TryHashFile(distHwp)!;
+            HwpBuildInfo distBuild = HwpBuildInspector.Inspect(distHwp);
+            var distEntry = new KnownHwpBuild(distSha, "한글 온라인", "13.0.0.7000", distBuild.Mvid!.Value, distBuild.TargetToken!.Value);
+
+            string? chosenWithoutCatalog = HwpInstallations.ChooseCandidate(
+                [extraHwp, cleanHwp], SaveHookLauncher.DefaultExpectedSha256, default,
+                distributedBuilds: null, x64ProfilerAvailable: false);
+            string? chosenWithCatalog = HwpInstallations.ChooseCandidate(
+                [extraHwp, cleanHwp, distHwp], SaveHookLauncher.DefaultExpectedSha256, default,
+                distributedBuilds: [distEntry], x64ProfilerAvailable: false);
+            h.Check("discovery: ChooseCandidate skips additional-conversion-path builds and prefers signed online catalog entries",
+                string.Equals(chosenWithoutCatalog, cleanHwp, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(chosenWithCatalog, distHwp, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     private static void RunSettingsTests(TestHarness h)

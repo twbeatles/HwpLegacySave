@@ -214,9 +214,11 @@ internal static class SettingsCommands
         output["launcher"] = launcher;
         output["launcherExists"] = File.Exists(launcher);
         IntegrationStatus shortcut = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetDesktopShortcutPath(), launcher);
+        IntegrationStatus startMenuShortcut = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetStartMenuShortcutPath(), launcher);
         IntegrationStatus association = WindowsIntegration.GetFileAssociationStatus(launcher, classesPrefix);
         bool optedIn = WindowsIntegration.IsFileAssociationOptedIn(settings);
         output["shortcut"] = FormatStatus(shortcut);
+        output["startMenuShortcut"] = FormatStatus(startMenuShortcut);
         output["association"] = FormatStatus(association);
         if (classesPrefix is not null) output["classesPrefix"] = classesPrefix;
         output["associationOptedIn"] = optedIn;
@@ -317,11 +319,11 @@ internal static class SettingsCommands
         string status = "created";
         // E-3: 임시 폴더 실행이면 JSON에 경고한다. 차단은 하지 않는다(GUI는 확인 창).
         bool temporaryLauncher = WindowsIntegration.IsTemporaryInstallPath(launcher);
+        if (!string.Equals(Path.GetExtension(shortcut), ".lnk", StringComparison.OrdinalIgnoreCase))
+            return UsageError($"--shortcut must be a .lnk file: {shortcut}");
         if (args[0] == "remove")
         {
             // GUI [삭제]와 같은 기준: 이 런처(--launcher)를 가리키는 --open 바로가기(.lnk)만 지운다.
-            if (!string.Equals(Path.GetExtension(shortcut), ".lnk", StringComparison.OrdinalIgnoreCase))
-                return UsageError($"--shortcut must be a .lnk file: {shortcut}");
             if (!File.Exists(shortcut))
             {
                 status = "absent";

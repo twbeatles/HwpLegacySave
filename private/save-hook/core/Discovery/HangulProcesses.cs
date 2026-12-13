@@ -69,18 +69,35 @@ public static class HangulProcesses
         LooksLikeHangulExecutable(HwpInstallations.TryGetProcessPath(instance.Id));
 
     public static RunningHangulState GetState() =>
-        GetState(ProfilerModuleName, requireCompilation: true, expectedProfilerPath: SaveHookLauncher.DefaultProfilerPath);
+        GetState(ProfilerModuleName, selectedPath: null, targetToken: null, requireCompilation: true,
+            expectedProfilerPaths: SaveHookLauncher.GetExpectedProfilerPaths());
 
     internal static RunningHangulState GetStateForPath(string path, int? targetToken = null) =>
         GetState(ProfilerModuleName, path, targetToken, requireCompilation: targetToken is not null,
-            expectedProfilerPath: SaveHookLauncher.DefaultProfilerPath);
+            expectedProfilerPaths: SaveHookLauncher.GetExpectedProfilerPaths());
+
+    /// <summary>로드된 프로파일러 모듈이 기대하는 자사 프로파일러(x86 또는 x64) 중 하나와 같은 파일·내용인지 확인한다.</summary>
+    internal static bool MatchesExpectedProfiler(string? loadedModulePath, IReadOnlyList<string>? expectedProfilerPaths)
+    {
+        if (expectedProfilerPaths is null || expectedProfilerPaths.Count == 0) return true;
+        foreach (string expected in expectedProfilerPaths)
+        {
+            if (FileIdentity.SameFileOrContents(loadedModulePath, expected)) return true;
+        }
+        return false;
+    }
 
     /// <param name="expectedProfilerPath">
     /// 지정하면 로드된 프로파일러가 이 런처의 DLL(같은 파일 또는 같은 내용)인지도 확인한다.
     /// 다른 위치의 오래된 런처 사본이 띄운 한글을 "적용됨"으로 단정하지 않는다.
     /// </param>
     internal static RunningHangulState GetState(string profilerModuleName, string? selectedPath = null,
-        int? targetToken = null, bool requireCompilation = false, string? expectedProfilerPath = null)
+        int? targetToken = null, bool requireCompilation = false, string? expectedProfilerPath = null) =>
+        GetState(profilerModuleName, selectedPath, targetToken, requireCompilation,
+            expectedProfilerPaths: expectedProfilerPath is null ? null : [expectedProfilerPath]);
+
+    internal static RunningHangulState GetState(string profilerModuleName, string? selectedPath,
+        int? targetToken, bool requireCompilation, IReadOnlyList<string>? expectedProfilerPaths)
     {
         int session;
         using (Process current = Process.GetCurrentProcess()) session = current.SessionId;
@@ -127,8 +144,7 @@ public static class HangulProcesses
                 bool instanceUnhooked = hooked == false;
                 bool instanceUnknown = accessDenied || hooked is null || (selectedPath is not null && path is null);
                 bool instancePending = false;
-                if (hooked == true && expectedProfilerPath is not null &&
-                    !FileIdentity.SameFileOrContents(modulePath, expectedProfilerPath)) instanceUnknown = true;
+                if (hooked == true && !MatchesExpectedProfiler(modulePath, expectedProfilerPaths)) instanceUnknown = true;
                 if (hooked == true && requireCompilation)
                 {
                     int token = targetToken ?? (path is null ? null : TargetTokenFor(path))

@@ -28,6 +28,7 @@ public partial class MainWindow
         private string? _logPath;
         private bool _useHook;
         private bool _allowCompatible;
+        private string _planInputFingerprint = "";
         private UpdateManifest? _pendingUpdate;
         private bool _busy;
         private bool _isUpdatingUi;
@@ -66,9 +67,9 @@ public partial class MainWindow
             Activated += async (_, _) =>
             {
                 if (_busy) return;
-                bool compatibleChanged = RefreshMode();
+                bool planInputChanged = RefreshMode();
                 RefreshIntegrationStatus();
-                if (compatibleChanged && _plan is LaunchPlan current)
+                if (planInputChanged && _plan is LaunchPlan current)
                 {
                     await RefreshPlanAsync(current.HwpPath);
                 }

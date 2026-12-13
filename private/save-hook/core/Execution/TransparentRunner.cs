@@ -139,7 +139,8 @@ public static class TransparentRunner
                     try { stored = ops.ReadNormalModeDecision(); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
                     if (stored is not null && plan.ActualSha256 is string sha &&
-                        LauncherWindowController.ShouldReuseNormalModeDecision(stored, sha, DateTime.UtcNow))
+                        LauncherWindowController.ShouldReuseNormalModeDecision(stored, sha, DateTime.UtcNow) &&
+                        (stored.Choice != "try-build" || CanTryThisBuild(plan)))
                     {
                         return stored.Choice == "try-build" ? NormalModeChoice.TryThisBuild : NormalModeChoice.OpenNormal;
                     }

@@ -31,6 +31,7 @@ public partial class MainWindow
         private bool RefreshMode()
         {
             bool previousCompatible = _allowCompatible;
+            string previousFingerprint = _planInputFingerprint;
             _isUpdatingUi = true;
             try
             {
@@ -47,6 +48,7 @@ public partial class MainWindow
                 }
                 _allowCompatible = SaveHookSettings.ReadCompatibleEnabled();
                 CompatSwitch.IsChecked = _allowCompatible;
+                _planInputFingerprint = ReadExternalPlanFingerprint();
             }
             finally
             {
@@ -54,7 +56,16 @@ public partial class MainWindow
             }
             if (_plan is not null) RefreshBuildStatus();
             UpdateButtons();
-            return _allowCompatible != previousCompatible;
+            return _allowCompatible != previousCompatible ||
+                   !string.Equals(_planInputFingerprint, previousFingerprint, StringComparison.Ordinal);
+        }
+
+        private static string ReadExternalPlanFingerprint()
+        {
+            string approved = string.Join(",", SaveHookSettings.ReadApprovedBuilds());
+            BuildCatalog? catalog = SignedBuildCatalog.LoadCached();
+            string catalogIssued = catalog?.IssuedAt.ToString("o") ?? "";
+            return approved + "|" + catalogIssued;
         }
 
         private async Task<bool> RefreshPlanAsync(string hwpPath)

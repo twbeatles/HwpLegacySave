@@ -230,6 +230,7 @@ public partial class MainWindow
             }
             _plan = plan;
             _isManualPath = manual;
+            _planInputFingerprint = ReadExternalPlanFingerprint();
             HwpPath.Text = plan?.HwpPath ?? "";
             if (plan is not null) NotifyBuildChange(plan);
             else _buildNotice = null;

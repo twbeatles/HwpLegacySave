@@ -186,7 +186,7 @@ ZIP을 탐색기 미리보기로 연 채 실행하면 임시 폴더에서 돌아
 <details>
 <summary><b>Q. 업데이트는 어떻게 하나요? 인터넷에 무엇을 보내나요?</b></summary>
 
-런처를 열 때 `raw.githubusercontent.com`에서 `updates/latest.json`(수 KB)을 받아 새 버전이 있는지 확인합니다. 사용자 정보나 문서 정보는 보내지 않으며, 요청에는 `HwpSaveHook-Updater` User-Agent만 붙습니다. 확인에 실패해도(오프라인 등) 런처는 평소처럼 동작합니다.
+런처를 열 때 `raw.githubusercontent.com`에서 `updates/latest.json`과 `updates/verified-builds.json`(각 수 KB)을 받아 새 버전과 온라인 검증 빌드 목록을 확인합니다. 검증되지 않은 빌드로 문서를 더블클릭할 때도 온라인 검증 빌드 목록을 한 번 확인할 수 있습니다(10분 간격 제한). 사용자 정보나 문서 정보는 보내지 않으며, 요청에는 `HwpSaveHook-Updater` User-Agent만 붙습니다. 확인에 실패해도(오프라인 등) 런처는 평소처럼 동작합니다.
 
 설치를 누르면 GitHub 릴리스의 ZIP을 받습니다. 다운로드 중에는 **[작업 취소]**를 사용할 수 있습니다. 한글을 모두 닫은 상태에서 도우미가 서명·해시를 다시 확인한 뒤 런처 파일을 교체합니다. 복구에 실패하면 도우미가 오류와 복구 작업 폴더 경로를 표시합니다. 업데이트 정보(`latest.json`)는 1년마다 만료되며, 릴리스가 없어도 만료 전에 자동으로 다시 서명됩니다. v1.1.1 이하에는 업데이터가 없어 [최신 릴리스](https://github.com/twbeatles/HwpLegacySave/releases/latest)를 한 번 직접 내려받아 교체해야 합니다.
 </details>
@@ -205,7 +205,6 @@ ZIP을 탐색기 미리보기로 연 채 실행하면 임시 폴더에서 돌아
 - 🎛️ [UI·UX 점검: HWP 저장 고정 ON/OFF 흐름과 CLI 대응](docs/UX-REVIEW.md)
 - 🧪 [검증 및 실기 테스트 보고서](docs/superpowers/specs/2026-11-26-hwp-save-hook-rejit-handoff.md)
 - 🔍 [프로젝트 감사 보고서 (Project Audit)](PROJECT_AUDIT.md)
-- 🔍 [후속 감사: UI·배포 파이프라인·테스트 체질](PROJECT_AUDIT_4.md)
 
 ---
 

@@ -160,7 +160,11 @@ public partial class MainWindow
 
         private void RefreshIntegrationControls(string launcherExe, bool repaired)
         {
-            if (repaired && !_busy) ActivityStatus.Text = "한컴 업데이트 등으로 풀려 있던 문서 더블클릭 연동을 다시 연결했습니다.";
+            const string repairedNotice = "한컴 업데이트 등으로 풀려 있던 문서 더블클릭 연동을 다시 연결했습니다.";
+            if (repaired && !_busy && !ActivityStatus.Text.Contains(repairedNotice))
+            {
+                ActivityStatus.Text = LauncherWindowController.JoinStatus(ActivityStatus.Text, repairedNotice);
+            }
 
             _shortcutState = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetDesktopShortcutPath(), launcherExe);
             _startMenuState = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetStartMenuShortcutPath(), launcherExe);
