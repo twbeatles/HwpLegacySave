@@ -196,7 +196,7 @@ public static class SignedBuildCatalog
                 using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
                 return reader.ReadToEnd();
             }
-            catch (FileNotFoundException) when (attempt < 4 && SaveHookSettings.IsSettingReplacementInProgress(path))
+            catch (FileNotFoundException) when (attempt < 8 && SaveHookSettings.IsSettingReplacementInProgress(path))
             {
                 Thread.Sleep(25 * (attempt + 1));
             }
@@ -204,11 +204,11 @@ public static class SignedBuildCatalog
             {
                 return null;
             }
-            catch (IOException) when (attempt < 4)
+            catch (IOException) when (attempt < 8)
             {
                 Thread.Sleep(40 * (attempt + 1));
             }
-            catch (UnauthorizedAccessException) when (attempt < 4)
+            catch (UnauthorizedAccessException) when (attempt < 8)
             {
                 // ReplaceFileW 교체 순간(STATUS_DELETE_PENDING)의 일시적 ACCESS_DENIED를 흡수한다.
                 Thread.Sleep(40 * (attempt + 1));

@@ -63,16 +63,16 @@ public static class SaveHookSettings
                 using var reader = new StreamReader(OpenSettingForRead(path));
                 return reader.ReadToEnd();
             }
-            catch (FileNotFoundException) when (attempt < 4 && IsSettingReplacementInProgress(path))
+            catch (FileNotFoundException) when (attempt < 8 && IsSettingReplacementInProgress(path))
             {
                 // ReplaceFileW 교체 찰나에 대상 이름이 잠시 사라진 경우 짧게 재시도한다.
                 System.Threading.Thread.Sleep(25 * (attempt + 1));
             }
-            catch (IOException error) when (attempt < 4 && error is not FileNotFoundException and not DirectoryNotFoundException)
+            catch (IOException error) when (attempt < 8 && error is not FileNotFoundException and not DirectoryNotFoundException)
             {
                 System.Threading.Thread.Sleep(40 * (attempt + 1));
             }
-            catch (UnauthorizedAccessException) when (attempt < 4)
+            catch (UnauthorizedAccessException) when (attempt < 8)
             {
                 // ReplaceFileW가 기존 파일을 교체하는 찰나(STATUS_DELETE_PENDING)에는 일시적 ACCESS_DENIED가 날 수 있다.
                 System.Threading.Thread.Sleep(40 * (attempt + 1));
@@ -90,13 +90,18 @@ public static class SaveHookSettings
         try
         {
             string? dir = Path.GetDirectoryName(path);
-            return dir is not null && Directory.Exists(dir) &&
-                   Directory.EnumerateFiles(dir, "setting-*.tmp").Any();
+            if (dir is not null && Directory.Exists(dir) &&
+                Directory.EnumerateFiles(dir, "setting-*.tmp").Any())
+            {
+                return true;
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
         {
             return false;
         }
+        // tmp 확인 도중 교체가 끝났다면 이제 대상 파일이 존재한다(역전 TOCTOU 방지).
+        return File.Exists(path);
     }
 
     /// <summary>설정 파일을 읽기용으로 연다. 열려 있는 동안에도 <see cref="WriteSettingAtomic"/>가 파일을 교체할 수 있다.</summary>
