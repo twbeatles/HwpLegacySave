@@ -1,7 +1,7 @@
 {
   "format": "hwpsavehook-builds-v1",
-  "issued_at": "2026-12-10T01:53:07Z",
-  "expires_at": "2027-06-08T01:53:07Z",
-  "builds": "",
-  "signature": "93kKqV0mgS+iTUiBuqqsqilZ/WyEFTx8eWLALB/h77veqRDD4BbWikzpRh8lPAHO+WN1PwuDVJ1LlGUbBaqHBA=="
+  "issued_at": "2026-12-16T11:56:55Z",
+  "expires_at": "2027-06-14T11:56:55Z",
+  "builds": "52792738A95F0CCAFF02922BD61EEA31916FB48473EEE5157C4F43C637DF8039|912ca112-8d35-4660-b5c9-16d9ae66630a|0x06000821|한글 2020|11.0.0.9172",
+  "signature": "HA74lM1bFo1NVAin2DexOGG74n9Vu9WSPUBbTr6TyHp6qhMvaDPkuoUwmALospTSTmnSiZPEt8KCQwds1kXJxg=="
 }
