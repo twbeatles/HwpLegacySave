@@ -240,11 +240,15 @@ internal static class UxFlowTests
                 BuildReport.ResolveProductName(null, build) == "한글 2024 기관용" &&
                 BuildReport.ResolveProductName(null, build with { ProductName = null }) == "한글");
             var entry = BuildReport.BuildCatalogEntry(new string('d', 64), build, "한글 2024 기관용");
-            var fields = BuildReport.BuildFields(new string('d', 64), build, null, false, "compatible-needs-opt-in");
+            var fields = BuildReport.BuildFields(new string('d', 64), build, null, false, "compatible-needs-opt-in", "1.7.5");
             string text = BuildReport.FormatHumanReadable(fields, entry);
             h.Check("build report: no install path leaks into the shared text",
                 !text.Contains("Hwp.exe") && !text.Contains("Users") &&
                 text.Contains("targetToken: 0x0600008D") && text.Contains("catalogEntry.source: "));
+            h.Check("build report: launcher version, architecture and extra-path verdict are shared",
+                fields["launcherVersion"] == "1.7.5" && fields["architecture"] == "x86" &&
+                fields["additionalConversionPath"] == "none" &&
+                text.Contains("launcherVersion: 1.7.5") && text.Contains("additionalConversionPath: none"));
         }
         return Task.CompletedTask;
     }

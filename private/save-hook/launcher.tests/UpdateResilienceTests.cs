@@ -30,7 +30,7 @@ internal static class UpdateResilienceTests
     /// <param name="Notice">변환 안내 메서드와 안내를 부르는 저장 메서드. Gated는 대상 결과를 확인한 뒤에만 안내를 띄우고(4288과 같은 모양),
     /// Ungated는 대상을 부르지 않고 안내를 띄우는 저장 경로를 하나 더 둔다.</param>
     private sealed record SyntheticShape(string TargetType = "HwpFrame", bool ExtraCaller = false, bool X86 = true,
-        bool TwoTargets = false, NoticeShape Notice = NoticeShape.None);
+        bool TwoTargets = false, bool BothKnownTargets = false, NoticeShape Notice = NoticeShape.None);
 
     private enum NoticeShape { None, Gated, Ungated }
 
@@ -107,8 +107,17 @@ internal static class UpdateResilienceTests
             frame.CreateType();
         }
 
-        DefineTarget(shape.TargetType);
-        if (shape.TwoTargets) DefineTarget(shape.TargetType + "2");
+        if (shape.BothKnownTargets)
+        {
+            // 알려진 타입 목록(HwpFrame, HwpEditorFrame) 모두에 대상이 있으면
+            // 어느 쪽이 저장 경로인지 정할 수 없어 적용하지 않는다.
+            foreach (string known in HwpBuildInspector.TargetTypeNames) DefineTarget(known);
+        }
+        else
+        {
+            DefineTarget(shape.TargetType);
+            if (shape.TwoTargets) DefineTarget(shape.TargetType + "2");
+        }
         if (shape.ExtraCaller)
         {
             // 한컴이 다른 저장 경로(예: 자동 저장)에서도 HWPX 경로를 만들도록 바꾼 경우.
@@ -193,6 +202,14 @@ internal static class UpdateResilienceTests
             BuildSyntheticHwp(new SyntheticShape("HwpDocumentFrame", TwoTargets: true)));
         h.Check("synthetic: the namespace scan refuses a target found in two types",
             ambiguous.TargetToken is null && !ambiguous.HasTargetMethod);
+
+        HwpBuildInfo bothKnown = HwpBuildInspector.InspectImage(
+            BuildSyntheticHwp(new SyntheticShape(BothKnownTargets: true)));
+        h.Check("synthetic: targets in both known types are refused",
+            bothKnown.TargetToken is null && !bothKnown.HasTargetMethod);
+        h.Check("structure: two known targets are not hooked even with opt-in",
+            SaveHookLauncher.EvaluateStructure(bothKnown, "AA", allowCompatible: true) is
+                { Decision: HookDecision.RunWithoutHook, Reason: "target-not-found" });
 
         HwpBuildInfo extra = HwpBuildInspector.InspectImage(BuildSyntheticHwp(new SyntheticShape(ExtraCaller: true)));
         h.Check("synthetic: another caller of GetUniqueHwpxPath is reported",
@@ -348,6 +365,10 @@ internal static class UpdateResilienceTests
         LaunchPlan wrongToken = Plan(hwp, profiler, distributed: [entry with { TargetToken = entry.TargetToken + 1 }]);
         h.Check("plan: a catalog entry whose token differs from the file is ignored",
             !wrongToken.Hooked && wrongToken.Reason == SaveHookLauncher.CompatibleNeedsOptInReason);
+
+        LaunchPlan wrongMvid = Plan(hwp, profiler, distributed: [entry with { Mvid = Guid.NewGuid() }]);
+        h.Check("plan: a catalog entry whose MVID differs from the file is ignored",
+            !wrongMvid.Hooked && wrongMvid.Reason == SaveHookLauncher.CompatibleNeedsOptInReason);
 
         string extraHwp = WriteSyntheticHwp(h, new SyntheticShape(ExtraCaller: true));
         HwpBuildInfo extraBuild = HwpBuildInspector.Inspect(extraHwp);

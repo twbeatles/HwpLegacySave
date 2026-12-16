@@ -255,7 +255,8 @@ public partial class MainWindow
                                 x64ProfilerAvailable: SaveHookLauncher.HasX64Profiler()).Reason;
                         KnownHwpBuild? entry = BuildReport.BuildCatalogEntry(hash, build,
                             BuildReport.ResolveProductName(known, build));
-                        var fields = BuildReport.BuildFields(hash, build, known, distMatch, reason);
+                        var fields = BuildReport.BuildFields(hash, build, known, distMatch, reason,
+                            UpdateInstaller.CurrentVersion.ToString());
                         return BuildReport.FormatHumanReadable(fields, entry);
                     }, cancellationToken: token);
                     token.ThrowIfCancellationRequested();

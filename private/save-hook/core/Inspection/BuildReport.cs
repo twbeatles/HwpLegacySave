@@ -32,7 +32,7 @@ public static class BuildReport
 
     /// <summary>제보용 키-값 목록. 설치 경로(hwp)와 사용자 폴더가 들어가지 않는다.</summary>
     public static IReadOnlyDictionary<string, string> BuildFields(string? hash, HwpBuildInfo build,
-        KnownHwpBuild? known, bool distributedMatch, string? reason)
+        KnownHwpBuild? known, bool distributedMatch, string? reason, string? launcherVersion = null)
     {
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         fields["sha256"] = hash ?? "";
@@ -48,6 +48,10 @@ public static class BuildReport
         fields["verified"] = known is not null ? "true" : "false";
         fields["distributedCatalog"] = distributedMatch ? "true" : "false";
         fields["reason"] = reason ?? "";
+        fields["launcherVersion"] = launcherVersion ?? "";
+        fields["architecture"] = build.IsX86 ? "x86" : build.Architecture.ToString().ToLowerInvariant();
+        fields["additionalConversionPath"] = build.AdditionalConversionCallers.Count == 0
+            ? "none" : string.Join(";", build.AdditionalConversionCallers);
         return fields;
     }
 

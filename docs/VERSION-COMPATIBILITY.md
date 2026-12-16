@@ -259,12 +259,12 @@ DoSaveDocument
 
 1. 해당 한글이 설치된 PC에서 런처의 **[빌드 정보 복사]**를 누릅니다. 실행 파일은 읽기만 하고, 설치 경로는 복사 내용에 포함되지 않습니다. 개발용 CLI도 같은 조립을 씁니다(`hwp-save-hook inspect --hwp Hwp.exe`의 `catalogEntry`; 배포 ZIP에는 CLI가 없습니다).
 
-   `kind`가 `managed`이고 `compatible`이 `true`이면 후보입니다. `native`이면 지원할 수 없습니다.
+   `kind`가 `managed`이고 `compatible`이 `true`이면 후보입니다. 다만 이 둘만으로는 x86 실행 파일임이 입증되지 않으므로, `inspect`의 `architecture`·`x86` 값도 함께 확인합니다. `native`이면 지원할 수 없습니다.
 2. 일반 실행(OFF)으로 대조군을 먼저 확인합니다. [다른 이름으로 저장]에서 HWP를 골랐을 때 HWPX로 바뀌는지 봅니다. 바뀌지 않으면 그 빌드는 런처가 필요 없습니다.
 3. GUI에서 **검증되지 않은 한글 버전에도 시도**를 켜고 [검증 기록](superpowers/specs/2026-11-26-hwp-save-hook-rejit-handoff.md)의 시험을 반복합니다. 빈 문서, 서식 문서, 기존 HWP 편집 저장, 명시적 HWPX 저장, OFF 대조군입니다. 자가 진단 통과 뒤에는 결과 문구의 안내대로 [빌드 정보 복사]를 함께 보내면 목록 추가가 빨라집니다. `tools/inspect_format.py`로 결과 형식을 검사합니다.
 4. 통과하면 두 방법 중 하나로 등록합니다. 복사 내용의 `catalogEntry`에 붙여 넣을 줄이 있습니다(구조 판정을 통과한 빌드에만 나옵니다).
    - **런처 배포 없이:** `catalogEntry.source`를 `updates/verified-builds.txt`에 한 줄로 넣고 main에 올립니다. `.github/workflows/publish-builds.yml`이 서명해 `updates/verified-builds.json`을 게시합니다.
-   - **다음 릴리스에 내장:** `catalogEntry.csharp`를 `private/save-hook/core/Execution/SaveHookLauncher.cs`의 `HwpBuildCatalog.Verified`에, `catalogEntry.targetH`를 `private/save-hook/profiler/Target.h`의 `VERIFIED_TARGETS`에 넣습니다. 두 곳이 어긋나면 테스트가 실패합니다.
+   - **다음 릴리스에 내장:** `catalogEntry.csharp`를 `private/save-hook/core/Execution/SaveHookLauncher.cs`의 `HwpBuildCatalog.Verified`에, `catalogEntry.targetH`를 `private/save-hook/profiler/Target.h`의 `VERIFIED_TARGETS`에 넣습니다. 두 곳이 어긋나면 테스트가 실패합니다. 내장 승격은 동일 해시의 실제 x86 CLR 실행 파일에서 `architecture`·MVID·토큰·IL 지문을 직접 확인한 뒤에 진행하고, x64·AnyCPU 빌드는 내장 목록에 추가하지 않습니다. 온라인 목록 원본의 해당 항목은 즉시 삭제하지 않고 유지합니다(기존 릴리스 사용자에게 여전히 필요합니다).
 5. 검증 기록 문서에 시험 결과를 남깁니다.
 
 붙여넣기는 [한글 빌드 검증 제보](../.github/ISSUE_TEMPLATE/build-report.yml) 양식을 씁니다. 목록에 들어간 빌드는 문서 더블클릭에서도 온라인 목록 즉석 확인으로 바로 적용되므로, 런처 창을 열지 않는 사용자도 혜택을 받습니다.

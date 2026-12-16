@@ -11,7 +11,7 @@ body:
     id: build-info
     attributes:
       label: 빌드 정보 (런처 [빌드 정보 복사] 붙여넣기)
-      description: sha256, fileVersion, product, kind, compatible, targetMethod, targetToken, mvid, verified, reason, catalogEntry 줄이 들어갑니다.
+      description: sha256, fileVersion, launcherVersion, architecture, targetMethod, targetToken, mvid, additionalConversionPath, catalogEntry 줄이 들어갑니다.
       placeholder: |
         sha256: ...
         fileVersion: ...
@@ -36,10 +36,51 @@ body:
       placeholder: 고정 OFF에서 기존 HWP 편집 저장 시 HWPX로 바뀝니다 / 바뀌지 않습니다
     validations:
       required: true
-  - type: textarea
-    id: manual
+  - type: dropdown
+    id: empty-doc
     attributes:
-      label: 실기 확인 (빈 문서, 서식 문서, 기존 HWP 편집, 명시적 HWPX 저장)
+      label: 빈 문서 첫 저장 (.hwp로 저장)
+      options:
+        - 미실시
+        - 통과 (HWP 5 유지, HWPX 미생성)
+        - 실패 (아래에 설명)
+  - type: dropdown
+    id: formatted-doc
+    attributes:
+      label: 서식 문서 저장 (표·그림·굵은 글씨 포함)
+      options:
+        - 미실시
+        - 통과 (HWP 5 유지, 서식·내용 보존)
+        - 실패 (아래에 설명)
+  - type: dropdown
+    id: existing-hwp
+    attributes:
+      label: 기존 HWP 편집 후 Ctrl+S 저장
+      options:
+        - 미실시
+        - 통과 (HWP 5 유지, 수정 반영)
+        - 실패 (아래에 설명)
+  - type: dropdown
+    id: existing-hwpx
+    attributes:
+      label: 기존 HWPX 편집 후 Ctrl+S 저장
+      options:
+        - 미실시
+        - 통과 (HWPX 유지, 수정 반영)
+        - 실패 (아래에 설명)
+  - type: dropdown
+    id: save-as
+    attributes:
+      label: 다른 이름으로 저장하기 (Alt+V에서 HWP·HWPX 명시 선택)
+      options:
+        - 미실시
+        - 통과 (고른 형식대로 저장, 원본 보존)
+        - 실패 (아래에 설명)
+  - type: textarea
+    id: details
+    attributes:
+      label: 실패·특이 사항 설명 (해당 항목이 있을 때만)
+      description: 실패한 항목의 단계, 오류 문구, 개인정보를 제거한 로그 요약을 적어주세요. 미실시 항목은 비워 두세요.
       placeholder: 어떤 문서를 어떻게 저장했고 결과가 어땠는지 간단히 적어주세요.
     validations:
       required: false
