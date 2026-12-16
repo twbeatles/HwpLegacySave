@@ -1,5 +1,7 @@
 # HwpLegacySave 프로젝트 기능 구현 및 런타임 안정성 감사 보고서
 
+> 2026-12-16 공개 PR·이슈 재점검 및 최신 후속 작업은 [PR·이슈 종합 점검 및 후속 개발 계획](docs/PR-ISSUE-FOLLOWUP-2026-12-16.md)을 참고하세요.
+
 - **작성일**: 2026-12-13
 - **감사 기준 커밋**: `main` @ `9673fc0` (`v1.7.4`, `Directory.Build.props` Version `1.7.4`)
 - **감사 범위**: 저장소 전체 — 네이티브 CLR 프로파일러(`profiler/`), 공용 코어(`core/`), WPF GUI 런처(`gui/`), CLI(`launcher/`), 형식 검사 유틸리티(`tools/inspect_format.py`), 테스트 스위트(`launcher.tests/`), 빌드·CI/CD 워크플로(`Build-Local.ps1`, `.github/workflows/*`), 공식 문서

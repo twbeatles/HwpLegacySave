@@ -205,6 +205,7 @@ ZIP을 탐색기 미리보기로 연 채 실행하면 임시 폴더에서 돌아
 - 🎛️ [UI·UX 점검: HWP 저장 고정 ON/OFF 흐름과 CLI 대응](docs/UX-REVIEW.md)
 - 🧪 [검증 및 실기 테스트 보고서](docs/superpowers/specs/2026-11-26-hwp-save-hook-rejit-handoff.md)
 - 🔍 [프로젝트 감사 보고서 (Project Audit)](PROJECT_AUDIT.md)
+- 📋 [PR·이슈 종합 점검 및 후속 개발 계획](docs/PR-ISSUE-FOLLOWUP-2026-12-16.md)
 
 ---
 
