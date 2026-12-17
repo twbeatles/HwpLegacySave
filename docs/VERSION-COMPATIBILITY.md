@@ -165,6 +165,23 @@ DoSaveDocument
 | ON(verified 모드, 카탈로그 추가 후) | `build-hash-match`, 로그 `mode=verified`, `ModuleLoadFinished: verified target module`, `request-accepted` |
 | 오토메이션 내보내기 | `HWPFrame.HwpObject`가 `13.0.0.4288`을 가리킴. `export-hwp` 3초, 다시 열어 두 문단 본문 일치 |
 
+**2026-12-17 재시험** (같은 SHA-256 설치본, 런처 v1.7.6 소스 빌드의 CLI `launch`/`self-test`, verified 모드 `build-hash-match`. 문서는 임시 폴더의 시험 사본이며 저장 조작은 사람이 직접 했고, 판정은 `verify`·SHA-256·ReJIT 로그로 했습니다)
+
+| 시험 | 결과 |
+|---|---|
+| ON: 새 문서 첫 저장(`Ctrl+S`) | 저장 창의 기본 파일 형식은 `한글 표준 문서 (*.hwpx)`. 그대로 저장하면 HWPX(사용자 선택 존중), `한글 문서 (*.hwp)`를 고르면 HWP 5이고 `.hwpx` 미생성. 저장 시점에 `compiled` |
+| ON: 기존 HWP에 굵은 글씨·표·그림을 넣고 `Ctrl+S` | HWP 5 유지, `.hwpx` 미생성, 변환 감지 없음. 다시 열어 굵은 글씨·표·그림 유지 확인(재열기 후 해시 불변) |
+| ON: 기존 HWP 편집 후 `Ctrl+S` | HWP 5 유지, `.hwpx` 미생성, `compiled` |
+| ON: 기존 HWPX 편집 후 `Ctrl+S` | HWPX 유지, 같은 이름 `.hwp` 미생성 |
+| ON: 기존 HWP에서 `Alt+V` | 저장 창 기본 형식이 `한글 문서 (*.hwp)`. 그대로 저장하면 HWP 5, `.hwpx` 미생성 |
+| ON: HWPX 문서에서 `Alt+V`로 HWP 선택 | HWP 5 |
+| ON: HWP 문서에서 `Alt+V`로 HWPX 명시 선택 | HWPX, 원본 `.hwp` SHA-256 유지 |
+| OFF(`--force-no-hook`): 기존 HWP 편집 후 `Ctrl+S` | 원본 `.hwp` SHA-256 유지, 별도 `.hwpx`(HWPX) 생성 → 강제 전환 재현 |
+| CLI `self-test` | `passed`(종료 코드 0), 통과한 사본 폴더 삭제. 한글(`HncOfficeEngine.dll`)이 콘솔에 `Unable to open file.`을 수십 줄 써서 CLI 출력의 JSON 앞에 섞임(판정에는 영향 없음) |
+| 오토메이션 내보내기 | 이 PC에는 `HWPFrame.HwpObject`가 등록되어 있지 않아 미실시 |
+
+미실시: 탐색기 더블클릭 연동 경로, GUI [저장 자가 진단…] 화면, 오토메이션 내보내기. 서식 문서 시험에서는 `compiled`(10:05:31)와 파일의 마지막 저장 시각(10:06:01)이 약 30초 차이 났습니다. 저장을 두 번 했는지, 대상 메서드가 다른 동작에서 먼저 불렸는지는 구분하지 못했습니다. `compiled`는 대상 메서드가 처음 불릴 때 한 번만 남으므로 저장 시각의 근거로 쓰지 않습니다([후속 계획 F-08](PR-ISSUE-FOLLOWUP-2026-12-16.md#f-08--조건부-실기사용성-개선)).
+
 ### 정적 분석으로 확인한 변환 조건과 저장 경로
 
 2026년 12월 10일에 REA(`rea-agents` 7.0.0, `inspect-managed-members`)로 이 빌드의 `Hwp.HwpEditorFrame`·`HwpFrame`·`HwpFrameEngine`·`HwpFrameUtil`과 `HwpEditorFrame`의 중첩 클래스 2개, `HncOfficeModule.dll`의 `HncCertificationProxy`를 IL 단위로 읽었습니다. 실행하지 않은 정적 분석입니다. 어셈블리 전체의 메서드 분석은 분석 도구의 용량 제한으로 하지 못했고, 변환 관련 이름은 `Bin` 폴더의 파일을 바이트 검색해 `Hwp.exe`에만 있음을 확인했습니다.
