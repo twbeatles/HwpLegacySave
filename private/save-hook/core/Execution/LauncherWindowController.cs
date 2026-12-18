@@ -434,8 +434,14 @@ internal static class LauncherWindowController
         DateTime nowUtc, TimeSpan? window = null)
     {
         TimeSpan span = window ?? TimeSpan.FromMinutes(10);
-        return (cacheWrittenUtc is not null && nowUtc - cacheWrittenUtc < span) ||
-               (lastAttemptUtc is not null && nowUtc - lastAttemptUtc < span);
+        return IsWithinWindow(cacheWrittenUtc, nowUtc, span) || IsWithinWindow(lastAttemptUtc, nowUtc, span);
+    }
+
+    private static bool IsWithinWindow(DateTime? recordedUtc, DateTime nowUtc, TimeSpan window)
+    {
+        if (recordedUtc is not DateTime at) return false;
+        TimeSpan elapsed = nowUtc - at;
+        return elapsed >= TimeSpan.Zero && elapsed < window;
     }
 
     /// <summary>E-5: 일반 모드 확인 결정을 짧게 재사용하기 위한 기록.</summary>
@@ -450,6 +456,7 @@ internal static class LauncherWindowController
         // 손상·조작된 파일의 임의 문자열이 유효한 답변으로 재사용되지 않게 허용값만 받는다.
         if (!string.Equals(stored.Choice, "open-normal", StringComparison.Ordinal) &&
             !string.Equals(stored.Choice, "try-build", StringComparison.Ordinal)) return false;
-        return (nowUtc - stored.DecidedUtc) < (lifetime ?? TimeSpan.FromSeconds(60));
+        TimeSpan elapsed = nowUtc - stored.DecidedUtc;
+        return elapsed >= TimeSpan.Zero && elapsed < (lifetime ?? TimeSpan.FromSeconds(60));
     }
 }

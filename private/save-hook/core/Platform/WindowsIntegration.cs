@@ -74,10 +74,59 @@ public static class WindowsIntegration
     public static string GetDesktopShortcutPath() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), DefaultShortcutName);
 
-    /// <summary>E-6: 시작 메뉴 바로가기 경로. 버전 표기 없이 고정한다.</summary>
+    /// <summary>E-6: 시작 메뉴 바로가기 경로(Windows 10/11 표준 Programs 폴더). 버전 표기 없이 고정한다.</summary>
     public static string GetStartMenuShortcutPath(string? shortcutName = null) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+            shortcutName ?? HwpSaveHook.Launcher.Execution.LauncherWindowController.StartMenuShortcutName);
+
+    /// <summary>v1.7.4~v1.7.6에서 Start Menu 루트에 생성된 레거시 바로가기 경로.</summary>
+    internal static string GetLegacyStartMenuShortcutPath(string? shortcutName = null) =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
             shortcutName ?? HwpSaveHook.Launcher.Execution.LauncherWindowController.StartMenuShortcutName);
+
+    /// <summary>표준 Programs 폴더를 우선 확인하고, 없으면 레거시 Start Menu 루트 바로가기 상태를 반환한다.</summary>
+    public static IntegrationStatus GetStartMenuShortcutStatus(string launcherExePath, string? shortcutName = null) =>
+        GetStartMenuShortcutStatusAt(GetStartMenuShortcutPath(shortcutName), GetLegacyStartMenuShortcutPath(shortcutName), launcherExePath);
+
+    internal static IntegrationStatus GetStartMenuShortcutStatusAt(string shortcutPath, string legacyShortcutPath, string launcherExePath)
+    {
+        IntegrationStatus current = GetShortcutStatus(shortcutPath, launcherExePath);
+        return current != IntegrationStatus.Disabled ? current : GetShortcutStatus(legacyShortcutPath, launcherExePath);
+    }
+
+    /// <summary>표준 Programs 폴더에 시작 메뉴 바로가기를 만들고, 이 런처 소유의 레거시 루트 바로가기가 있으면 중복을 정리한다.</summary>
+    public static void CreateStartMenuShortcut(string launcherExePath, string? hwpExePath = null, string? shortcutName = null) =>
+        CreateStartMenuShortcutAt(GetStartMenuShortcutPath(shortcutName), GetLegacyStartMenuShortcutPath(shortcutName),
+            launcherExePath, hwpExePath);
+
+    internal static void CreateStartMenuShortcutAt(string shortcutPath, string legacyShortcutPath,
+        string launcherExePath, string? hwpExePath = null)
+    {
+        CreateShortcut(shortcutPath, launcherExePath, hwpExePath);
+        if (!PathsEqual(shortcutPath, legacyShortcutPath) &&
+            GetShortcutStatus(legacyShortcutPath, launcherExePath) == IntegrationStatus.Enabled)
+        {
+            RemoveShortcut(legacyShortcutPath);
+        }
+    }
+
+    /// <summary>표준 Programs 폴더와 레거시 Start Menu 루트에서 이 런처 소유의 바로가기를 삭제한다.</summary>
+    internal static bool RemoveOwnedStartMenuShortcut(string shortcutPath, string legacyShortcutPath, string launcherExePath)
+    {
+        bool removed = false;
+        if (File.Exists(shortcutPath) && GetShortcutStatus(shortcutPath, launcherExePath) == IntegrationStatus.Enabled)
+        {
+            RemoveShortcut(shortcutPath);
+            removed = true;
+        }
+        if (!PathsEqual(shortcutPath, legacyShortcutPath) &&
+            File.Exists(legacyShortcutPath) && GetShortcutStatus(legacyShortcutPath, launcherExePath) == IntegrationStatus.Enabled)
+        {
+            RemoveShortcut(legacyShortcutPath);
+            removed = true;
+        }
+        return removed;
+    }
 
     /// <summary>E-3: 임시 폴더(ZIP 미리보기 등)에서 실행 중인지. 차단이 아니라 확인용이다.</summary>
     public static bool IsTemporaryInstallPath(string launcherExecutablePath) =>

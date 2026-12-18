@@ -480,11 +480,25 @@ public static class SaveHookLauncher
     /// 계획대로 자식 Hwp.exe를 띄운다. 후킹 환경변수는 자식에게만 설정되고 상속된다.
     /// 이미 열려 있던 한글에는 영향 없다(설계 §6-4). 디스크·서명 무변경.
     /// </summary>
-    public static Process Launch(LaunchPlan plan, IEnumerable<string>? hwpArguments = null, string? profilerLog = null)
+    public static Process Launch(LaunchPlan plan, IEnumerable<string>? hwpArguments = null, string? profilerLog = null) =>
+        Launch(plan, hwpArguments, profilerLog, isolateConsole: false);
+
+    internal static Process Launch(LaunchPlan plan, IEnumerable<string>? hwpArguments, string? profilerLog, bool isolateConsole)
     {
-        ProcessStartInfo startInfo = CreateStartInfo(plan, applyProfiler: plan.Hooked, hwpArguments, profilerLog);
-        return StartSingleInstance(IsHangulRunningInSession, () => Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"Failed to start {plan.HwpPath}."));
+        ProcessStartInfo startInfo = CreateStartInfo(plan, applyProfiler: plan.Hooked, hwpArguments, profilerLog, isolateConsole);
+        return StartSingleInstance(IsHangulRunningInSession, () =>
+        {
+            Process process = Process.Start(startInfo)
+                ?? throw new InvalidOperationException($"Failed to start {plan.HwpPath}.");
+            if (isolateConsole)
+            {
+                process.OutputDataReceived += (_, _) => { };
+                process.ErrorDataReceived += (_, _) => { };
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+            }
+            return process;
+        });
     }
 
     internal static (LaunchPlan Plan, bool ModeChanged) RecheckLaunchPlan(
@@ -566,13 +580,15 @@ public static class SaveHookLauncher
     }
 
     internal static ProcessStartInfo CreateStartInfo(
-        LaunchPlan plan, bool applyProfiler, IEnumerable<string>? hwpArguments, string? profilerLog)
+        LaunchPlan plan, bool applyProfiler, IEnumerable<string>? hwpArguments, string? profilerLog, bool isolateConsole = false)
     {
         var startInfo = new ProcessStartInfo
         {
             FileName = plan.HwpPath,
             UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(plan.HwpPath) ?? Environment.CurrentDirectory,
+            RedirectStandardOutput = isolateConsole,
+            RedirectStandardError = isolateConsole,
         };
 
 #if NETFRAMEWORK

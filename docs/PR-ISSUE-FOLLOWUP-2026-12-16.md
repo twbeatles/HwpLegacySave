@@ -36,10 +36,10 @@ P1은 다음 정기 릴리스에서 우선 처리한다는 뜻으로, 현재 긴
 
 **확인 사실:** [v1.7.5와 main 비교](https://github.com/twbeatles/HwpLegacySave/compare/v1.7.5...0c19f6e)에서 기준 시점 main은 태그보다 6커밋 앞선다. 특히 [b6aae86](https://github.com/twbeatles/HwpLegacySave/commit/b6aae86252d3fb083baa2da4c6843f2d81e7464c)은 v1.7.5 태그 뒤 변경으로 배포 ZIP에 포함되지 않았다. `SaveHookSettings.ReadSettingText`, `IsSettingReplacementInProgress`, `SignedBuildCatalog.ReadCatalogText`의 재시도 횟수와 교체 감지 TOCTOU를 보강한다. 이번 온라인 목록에는 첫 실제 항목이 게시됐으므로 동시 읽기·갱신의 신뢰성 가치가 높다.
 
-- [ ] 새 릴리스 대상 커밋이 b6aae86 및 #2, #3 문서/목록을 포함하는지 비교한다.
-- [ ] `AuditHardeningTests.cs`, `UpdateResilienceTests.cs`, `ConcurrencyTests.cs`의 동시성 검사를 기존 조건 그대로 실행하고, 필요 시 교체 직후 파일 존재 반전과 반복 읽기·교체 경합을 결정적으로 재현하는 뒷받침 테스트 추가.
-- [ ] 기존 앱/GUI의 백그라운드 갱신과 더블클릭 즉석 갱신을 겹쳐서 카탈로그 항목 오판(일시적으로 미등록 표시/불필요한 확인 창) 여부를 확인한다. 변조·만료 서명 허용이나 재시도 무한화 금지.
-- [ ] Windows 빌드/스모크/프로파일러 프로브/전체 자동 검사 통과 후 정기 릴리스 노트에 이 변경을 명시한다.
+- [x] 새 릴리스 대상 커밋이 b6aae86 및 #2, #3 문서/목록을 포함하는지 비교한다.
+- [x] `AuditHardeningTests.cs`, `UpdateResilienceTests.cs`, `ConcurrencyTests.cs`의 동시성 검사를 기존 조건 그대로 실행하고, 필요 시 교체 직후 파일 존재 반전과 반복 읽기·교체 경합을 결정적으로 재현하는 뒷받침 테스트 추가.
+- [x] 기존 앱/GUI의 백그라운드 갱신과 더블클릭 즉석 갱신을 겹쳐서 카탈로그 항목 오판(일시적으로 미등록 표시/불필요한 확인 창) 여부를 확인한다. 변조·만료 서명 허용이나 재시도 무한화 금지.
+- [x] Windows 빌드/스모크/프로파일러 프로브/전체 자동 검사 통과 후 정기 릴리스 노트에 이 변경을 명시한다.
 
 ### F-02 — 한글 2020 온라인 적용 실기 및 승격 전제
 
@@ -51,7 +51,7 @@ P1은 다음 정기 릴리스에서 우선 처리한다는 뜻으로, 현재 긴
 | 대상 | `Hwp.HwpFrame::ConvertToHwpxPath` / `0x06000821` |
 | 등록 방식 | [온라인 목록 원본](../updates/verified-builds.txt), [실제 서명 목록](../updates/verified-builds.json) |
 
-**중요:** #3의 `kind: managed`, `compatible: true`만으로 x86임을 입증하지 못한다. [BuildReport.BuildFields](../private/save-hook/core/Inspection/BuildReport.cs)는 아키텍처를 출력하지 않으며, [HwpBuildInspector](../private/save-hook/core/Inspection/HwpBuildInspector.cs)의 `HasCompatibleTarget`은 x86뿐 아니라 64비트 관리 빌드도 포함한다. [SaveHookLauncher.CreatePlan](../private/save-hook/core/Execution/SaveHookLauncher.cs)은 내장 해시가 일치하면 구조 재검사를 생략하고 현재 verified 경로는 x86 프로파일러를 전제로 한다. 반면 온라인 경로는 해당 파일의 구조·MVID·토큰·추가 변환 경로 및 x64 프로파일러 유무를 확인한다. 따라서 내장 승격은 **동일 해시의 실제 x86 CLR 실행 파일을 확인한 후** 진행한다. x64/AnyCPU라면 현재 구조를 무리하게 내장 목록에 추가하지 말고 별도 설계를 검토한다.
+**중요:** #3 제보 당시의 `kind: managed`, `compatible: true`만으로 x86임을 입증하지 못한다(작성 시점의 [BuildReport.BuildFields](../private/save-hook/core/Inspection/BuildReport.cs)에는 아키텍처 항목이 없었으며, 이후 v1.7.6 F-06에서 `architecture`·`launcherVersion`·`additionalConversionPath`를 추가했다). [HwpBuildInspector](../private/save-hook/core/Inspection/HwpBuildInspector.cs)의 `HasCompatibleTarget`은 x86뿐 아니라 64비트 관리 빌드도 포함한다. [SaveHookLauncher.CreatePlan](../private/save-hook/core/Execution/SaveHookLauncher.cs)은 내장 해시가 일치하면 구조 재검사를 생략하고 현재 verified 경로는 x86 프로파일러를 전제로 한다. 반면 온라인 경로는 해당 파일의 구조·MVID·토큰·추가 변환 경로 및 x64 프로파일러 유무를 확인한다. 따라서 내장 승격은 **동일 해시의 실제 x86 CLR 실행 파일을 확인한 후** 진행한다. x64/AnyCPU라면 현재 구조를 무리하게 내장 목록에 추가하지 말고 별도 설계를 검토한다.
 
 - [ ] 동일 해시의 설치본에서 개발 CLI `inspect`로 architecture, MVID, token, targetMethod, IL 지문, additionalConversionCallers 및 appHost 여부를 확인한다.
 - [ ] 등록 당시와 달라진 해시/버전은 새 빌드로 처리한다. 버전명만 같다는 이유로 승격하지 않는다.
@@ -106,25 +106,25 @@ new("52792738A95F0CCAFF02922BD61EEA31916FB48473EEE5157C4F43C637DF8039",
 
 PR #1의 HwpFrame/HwpEditorFrame 동시 지원은 현재 [HwpBuildInspector.cs](../private/save-hook/core/Inspection/HwpBuildInspector.cs) 및 [HwpSaveHookProfiler.cpp](../private/save-hook/profiler/HwpSaveHookProfiler.cpp)에 반영돼 있다. `UpdateResilienceTests`에 알려진 타입, 새 타입 스캔, 스캔 모호성, 추가 변환 경로, 온라인 토큰 불일치 테스트가 존재하므로 중복 작성보다 부정 사례를 먼저 점검한다.
 
-- [ ] 알려진 두 타입 모두 존재할 때 적용 거부, 대상 없음, 알려진 타입과 별도 신규 타입이 동시에 있는 경우의 탐색 우선순위·추가 경로 검사 및 런처/프로파일러 결정 일치를 합성 fixture 또는 기존 테스트로 검증. 기존 알고리즘을 변경한다면 실기 근거를 먼저 확보.
-- [ ] 온라인 목록의 SHA-256·MVID·토큰 불일치, 변조·만료·추가 변환 경로, x64 DLL 미존재, 캐시 없음에서 불필요한 자동 적용이 일어나지 않는지 확인. 기존 테스트가 있으면 재사용하고 빠진 경계만 추가.
-- [ ] 공개되는 `verified-builds.json` 항목이 원본과 일치하는지 서명 워크플로 완료 뒤 대조한다. 서명 게시 절차를 개선하는 경우 원본 동시 변경 후 오래된 목록이 마지막으로 게시되지 않게 재확인하고, JSON 수동 수정/개인키 공개 금지.
+- [x] 알려진 두 타입 모두 존재할 때 적용 거부, 대상 없음, 알려진 타입과 별도 신규 타입이 동시에 있는 경우의 탐색 우선순위·추가 경로 검사 및 런처/프로파일러 결정 일치를 합성 fixture 또는 기존 테스트로 검증. 기존 알고리즘을 변경한다면 실기 근거를 먼저 확보.
+- [x] 온라인 목록의 SHA-256·MVID·토큰 불일치, 변조·만료·추가 변환 경로, x64 DLL 미존재, 캐시 없음에서 불필요한 자동 적용이 일어나지 않는지 확인. 기존 테스트가 있으면 재사용하고 빠진 경계만 추가.
+- [x] 공개되는 `verified-builds.json` 항목이 원본과 일치하는지 서명 워크플로 완료 뒤 대조한다. 서명 게시 절차를 개선하는 경우 원본 동시 변경 후 오래된 목록이 마지막으로 게시되지 않게 재확인하고, JSON 수동 수정/개인키 공개 금지.
 
 ### F-06 — 제보 운영 및 개인정보 없는 진단 개선
 
-- [ ] `.github/ISSUE_TEMPLATE/build-report.yml`의 실기란은 현재 자유 기재+optional이며, 운영 규칙의 저장 시험 항목보다 정보가 적다. 빈 문서·서식·기존 HWP·기존 HWPX·명시적 HWP/HWPX 저장·OFF 대조군에 대해 결과(통과/실패/미실시)를 구조화한다. 모든 항목 통과를 제보 제출 조건으로 강제하지 않는다.
-- [ ] `BuildReport.BuildFields`에 런처 버전, architecture(및 가능하면 IsX86), 구조 판정/추가 변환 경로 유무 등 최소 진단값을 추가하는 방안 검토. 에디션 정보는 확인 가능한 경우만 표시; 경로, 사용자명, 문서 원문·개인키는 계속 제외한다. GUI/CLI 공유 데이터 및 출력 계약을 테스트한다.
-- [ ] #3의 단일 제보 예외를 일반 정책의 자동 완화로 해석하지 않는다. 향후 단일 제보 등록 예외 여부는 별도 유지보수자 결정과 근거를 남긴다.
+- [x] `.github/ISSUE_TEMPLATE/build-report.yml`의 실기란은 현재 자유 기재+optional이며, 운영 규칙의 저장 시험 항목보다 정보가 적다. 빈 문서·서식·기존 HWP·기존 HWPX·명시적 HWP/HWPX 저장·OFF 대조군에 대해 결과(통과/실패/미실시)를 구조화한다. 모든 항목 통과를 제보 제출 조건으로 강제하지 않는다.
+- [x] `BuildReport.BuildFields`에 런처 버전, architecture(및 가능하면 IsX86), 구조 판정/추가 변환 경로 유무 등 최소 진단값을 추가하는 방안 검토. 에디션 정보는 확인 가능한 경우만 표시; 경로, 사용자명, 문서 원문·개인키는 계속 제외한다. GUI/CLI 공유 데이터 및 출력 계약을 테스트한다.
+- [x] #3의 단일 제보 예외를 일반 정책의 자동 완화로 해석하지 않는다. 향후 단일 제보 등록 예외 여부는 별도 유지보수자 결정과 근거를 남긴다.
 - [ ] 필요 시 라벨/검증 상태(후보, 온라인 등록, 내장 등록, 추가 실기)를 일관되게 정리한다. 게시 성공 후 댓글로 처리 결과 공유; 부족한 정보가 있어도 기여자에게 불필요한 실제 업무 문서를 요구하지 않는다.
 
 ### F-07 — 문서·지원 설명의 일관성
 
 **확인 불일치/보완:** README 최상단 요약 및 FAQ의 "실기 검증 빌드" 목록은 내장 2018·2022·2024에 집중되어 있고 2020 온라인 등록은 본문 표에만 있다. README PR #2의 Alt+V 설명은 포괄적인 동작 기대치인 반면 실제 확인 범위는 빌드·시나리오별로 다르다. 일반 요구사항의 x86 설명은 실험적 x64 경로와 구별해 읽어야 한다. VERSION-COMPATIBILITY의 2020 온라인 기록은 현재 유지하되 제품 전체 검증/COM 내보내기까지 의미하지 않도록 한다.
 
-- [ ] README 요약·FAQ·지원 표에 온라인 등록과 내장 검증을 명확히 구분해 2020을 안내한다. x64/apphost 일반 지원처럼 오해할 문구는 정리한다.
-- [ ] `Ctrl+S`, 새 문서 첫 저장, Alt+V, HWPX→HWP 내보내기를 서로 다른 경로로 설명하고 실제 확인/예상/미확인을 분리한다.
-- [ ] [VERSION-COMPATIBILITY.md](VERSION-COMPATIBILITY.md), [MANUAL-VERIFICATION.md](MANUAL-VERIFICATION.md), [BUILD.md](BUILD.md), 릴리스 노트를 동일한 검증 매트릭스에 맞춘다.
-- [ ] 과거 감사/개선 문서는 당시 기준의 기록으로 보존하되, 주요 항목의 완료 여부는 최신 커밋/릴리스에 연결한다. v1.7.5에서 수정된 ISSUE-001~006, v1.7.4에서 완료된 E-1~7·N-1~2·L-1에 대해 중복 구현하지 않는다. L-1 첫 외부 제보의 게시 성공은 확인됐으나 실제 더블클릭 수신 실기는 F-02로 남아 있다.
+- [x] README 요약·FAQ·지원 표에 온라인 등록과 내장 검증을 명확히 구분해 2020을 안내한다. x64/apphost 일반 지원처럼 오해할 문구는 정리한다.
+- [x] `Ctrl+S`, 새 문서 첫 저장, Alt+V, HWPX→HWP 내보내기를 서로 다른 경로로 설명하고 실제 확인/예상/미확인을 분리한다.
+- [x] [VERSION-COMPATIBILITY.md](VERSION-COMPATIBILITY.md), [MANUAL-VERIFICATION.md](MANUAL-VERIFICATION.md), [BUILD.md](BUILD.md), 릴리스 노트를 동일한 검증 매트릭스에 맞춘다.
+- [x] 과거 감사/개선 문서는 당시 기준의 기록으로 보존하되, 주요 항목의 완료 여부는 최신 커밋/릴리스에 연결한다. v1.7.5에서 수정된 ISSUE-001~006, v1.7.4에서 완료된 E-1~7·N-1~2·L-1에 대해 중복 구현하지 않는다. L-1 첫 외부 제보의 게시 성공은 확인됐으나 실제 더블클릭 수신 실기는 F-02로 남아 있다.
 
 ### F-08 — 조건부 실기/사용성 개선
 

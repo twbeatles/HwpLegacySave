@@ -47,6 +47,9 @@ public partial class MainWindow
         private bool _pathEditorOpen;
         /// <summary>첫 탐색이 끝났는지. 탐색 중(_plan 없음)에 경로 편집이 잠깐 펼쳐졌다 접히는 깜빡임을 막는다.</summary>
         private bool _scanned;
+        private bool _activatedRefreshInFlight;
+        private bool _integrationRefreshInFlight;
+        private bool _integrationRefreshQueued;
 
         public MainWindow() : this(smoke: false) { }
 
@@ -66,12 +69,21 @@ public partial class MainWindow
             VersionText.Text = $"버전 {FormatVersion(UpdateInstaller.CurrentVersion)}";
             Activated += async (_, _) =>
             {
-                if (_busy) return;
-                bool planInputChanged = RefreshMode();
-                RefreshIntegrationStatus();
-                if (planInputChanged && _plan is LaunchPlan current)
+                if (_busy || _activatedRefreshInFlight) return;
+                _activatedRefreshInFlight = true;
+                try
                 {
-                    await RefreshPlanAsync(current.HwpPath);
+                    bool planInputChanged = await RefreshModeAsync();
+                    if (_shutdown.IsCancellationRequested || _busy) return;
+                    RefreshIntegrationStatus();
+                    if (planInputChanged && _plan is LaunchPlan current)
+                    {
+                        await RefreshPlanAsync(current.HwpPath);
+                    }
+                }
+                finally
+                {
+                    _activatedRefreshInFlight = false;
                 }
             };
         }

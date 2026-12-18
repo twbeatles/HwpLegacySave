@@ -141,7 +141,13 @@ public partial class MainWindow
         private void RefreshIntegrationStatus()
         {
             // 파일 연결 복구는 전역 뮤텍스를 잡을 수 있어 UI 스레드에서 최대 5초 멈출 수 있다.
-            // 복구는 백그라운드에서 하고 컨트롤 갱신만 UI 스레드에서 한다. 읽기·쓰기·문구는 그대로 둔다.
+            // 복구는 백그라운드에서 직렬 병합(coalescing)하고 컨트롤 갱신만 UI 스레드에서 한다.
+            if (_integrationRefreshInFlight)
+            {
+                _integrationRefreshQueued = true;
+                return;
+            }
+            _integrationRefreshInFlight = true;
             string launcherExe = WindowsIntegration.GetCurrentLauncherExecutablePath();
             _ = Task.Run(() =>
             {
@@ -154,7 +160,22 @@ public partial class MainWindow
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
                                               or SecurityException or InvalidOperationException or ArgumentException) { }
                 if (_shutdown.IsCancellationRequested) return;
-                Dispatcher.BeginInvoke(new Action(() => RefreshIntegrationControls(launcherExe, repaired)));
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        if (!_shutdown.IsCancellationRequested) RefreshIntegrationControls(launcherExe, repaired);
+                    }
+                    finally
+                    {
+                        _integrationRefreshInFlight = false;
+                        if (_integrationRefreshQueued && !_shutdown.IsCancellationRequested)
+                        {
+                            _integrationRefreshQueued = false;
+                            RefreshIntegrationStatus();
+                        }
+                    }
+                }));
             });
         }
 
@@ -167,7 +188,7 @@ public partial class MainWindow
             }
 
             _shortcutState = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetDesktopShortcutPath(), launcherExe);
-            _startMenuState = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetStartMenuShortcutPath(), launcherExe);
+            _startMenuState = WindowsIntegration.GetStartMenuShortcutStatus(launcherExe);
             _assocState = WindowsIntegration.GetFileAssociationStatus(launcherExe);
             bool optedIn = WindowsIntegration.IsFileAssociationOptedIn();
 
@@ -257,13 +278,14 @@ public partial class MainWindow
             {
                 if (_startMenuState == IntegrationStatus.Enabled)
                 {
-                    WindowsIntegration.RemoveShortcut(shortcutPath);
+                    WindowsIntegration.RemoveOwnedStartMenuShortcut(
+                        shortcutPath, WindowsIntegration.GetLegacyStartMenuShortcutPath(), launcherExe);
                     ActivityStatus.Text = "시작 메뉴 항목을 삭제했습니다.";
                 }
                 else
                 {
                     if (!ConfirmTemporaryLaunch(launcherExe)) return;
-                    WindowsIntegration.CreateShortcut(shortcutPath, launcherExe, _plan?.HwpPath);
+                    WindowsIntegration.CreateStartMenuShortcut(launcherExe, _plan?.HwpPath);
                     ActivityStatus.Text = "시작 메뉴에 '한글 (HWP 저장)'을 만들었습니다. Windows 검색에서 찾아 열 수 있고, 우클릭으로 작업 표시줄에 고정할 수 있습니다.";
                 }
             }

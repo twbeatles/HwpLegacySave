@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Runtime.Versioning;
 using System.Security;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using HwpSaveHook.Launcher.Discovery;
 using HwpSaveHook.Launcher.Execution;
@@ -16,11 +18,11 @@ using HwpSaveHook.Launcher.Platform;
 internal static class SelfTestCommand
 {
     internal const string Usage =
-        "       hwp-save-hook self-test --file DOCUMENT.hwp [--hwp PATH] [--profiler DLL] [--work-dir DIR] [--allow-compatible]";
+        "       hwp-save-hook self-test --file DOCUMENT.hwp [--hwp PATH] [--profiler DLL] [--work-dir DIR] [--json-out FILE] [--allow-compatible]";
 
     public static int Run(string[] args)
     {
-        string? file = null, hwp = null, profiler = null, workDir = null;
+        string? file = null, hwp = null, profiler = null, workDir = null, jsonOut = null;
         bool allowCompatible = false;
         for (int i = 0; i < args.Length; i++)
         {
@@ -29,7 +31,7 @@ internal static class SelfTestCommand
                 allowCompatible = true;
                 continue;
             }
-            if (args[i] is not ("--file" or "--hwp" or "--profiler" or "--work-dir") || i + 1 == args.Length ||
+            if (args[i] is not ("--file" or "--hwp" or "--profiler" or "--work-dir" or "--json-out") || i + 1 == args.Length ||
                 string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].StartsWith("--", StringComparison.Ordinal))
             {
                 Console.Error.WriteLine("Usage:\n" + Usage);
@@ -41,7 +43,8 @@ internal static class SelfTestCommand
                 case "--file": file = value; break;
                 case "--hwp": hwp = value; break;
                 case "--profiler": profiler = value; break;
-                default: workDir = value; break;
+                case "--work-dir": workDir = value; break;
+                default: jsonOut = value; break;
             }
         }
         if (file is null)
@@ -56,17 +59,17 @@ internal static class SelfTestCommand
             bool compatible = allowCompatible || SaveHookSettings.ReadCompatibleEnabled(settings);
             LaunchPlan? plan = HwpInstallations.InspectWithTimeoutAsync<LaunchPlan?>(token =>
             {
-                string? path = HwpInstallations.FindPreferred(hwp, token);
+                string? path = HwpInstallations.FindPreferred(hwp, token, settings, profiler);
                 token.ThrowIfCancellationRequested();
                 return path is null ? null : SaveHookLauncher.CreateUserPlan(path, forceRunWithoutHook: false,
                     allowCompatible: compatible, profilerDllPath: profiler, settingsDirectory: settings);
             }).GetAwaiter().GetResult();
             if (plan is null)
             {
-                InstallDiagnostics.WriteJson(new JsonObject
+                EmitJson(new JsonObject
                 {
                     ["command"] = "self-test", ["status"] = "hwp-not-found", ["note"] = "No readable Hwp.exe found. Pass --hwp PATH.",
-                });
+                }, jsonOut);
                 return 3;
             }
 
@@ -83,9 +86,11 @@ internal static class SelfTestCommand
                 snapshot = SaveSelfTest.Prepare(file, workDir);
                 Console.Error.WriteLine($"Opened a copy of the document: {snapshot.CopyPath}");
                 Console.Error.WriteLine("Edit it a little, save it (Ctrl+S), then close Hangul. Waiting...");
-                outcome = SaveSelfTest.RunAsync(plan, snapshot, ResolveInstallDirectory(plan.ProfilerPath)).GetAwaiter().GetResult();
+                // 자식 Hwp.exe(HncOfficeEngine.dll 등)의 stdout/stderr 출력을 별도 파이프로 격리해 JSON 출력 오염을 막는다.
+                outcome = SaveSelfTest.RunAsync(plan, snapshot, ResolveInstallDirectory(plan.ProfilerPath), isolateConsole: true)
+                    .GetAwaiter().GetResult();
             }
-            InstallDiagnostics.WriteJson(new JsonObject
+            EmitJson(new JsonObject
             {
                 ["command"] = "self-test",
                 ["status"] = outcome.Verdict switch
@@ -105,20 +110,46 @@ internal static class SelfTestCommand
                 ["copy"] = snapshot is not null && File.Exists(snapshot.CopyPath) ? snapshot.CopyPath : null,
                 ["evidence"] = outcome.EvidencePath,
                 ["note"] = outcome.Message,
-            });
+            }, jsonOut);
             return outcome.ExitCode;
         }
         catch (HangulAlreadyRunningException error)
         {
-            InstallDiagnostics.WriteJson(new JsonObject { ["command"] = "self-test", ["status"] = "already-running", ["error"] = error.Message });
+            TryWriteJsonOut(new JsonObject { ["command"] = "self-test", ["status"] = "already-running", ["error"] = error.Message }, jsonOut);
             return 5;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
                                       or SecurityException or TimeoutException or ArgumentException)
         {
-            InstallDiagnostics.WriteJson(new JsonObject { ["command"] = "self-test", ["status"] = "failed", ["error"] = error.Message });
+            TryWriteJsonOut(new JsonObject { ["command"] = "self-test", ["status"] = "failed", ["error"] = error.Message }, jsonOut);
             return 5;
         }
+    }
+
+    private static void TryWriteJsonOut(JsonNode node, string? jsonOut)
+    {
+        try { EmitJson(node, jsonOut); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException)
+        {
+            InstallDiagnostics.WriteJson(node);
+        }
+    }
+
+    private static void EmitJson(JsonNode node, string? jsonOut)
+    {
+        if (!string.IsNullOrWhiteSpace(jsonOut))
+        {
+            string full = Path.GetFullPath(jsonOut);
+            string? directory = Path.GetDirectoryName(full);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            string serialized = node.ToJsonString(new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            }) + Environment.NewLine;
+            File.WriteAllText(full, serialized, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        InstallDiagnostics.WriteJson(node);
     }
 
     /// <summary>

@@ -214,7 +214,7 @@ internal static class SettingsCommands
         output["launcher"] = launcher;
         output["launcherExists"] = File.Exists(launcher);
         IntegrationStatus shortcut = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetDesktopShortcutPath(), launcher);
-        IntegrationStatus startMenuShortcut = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetStartMenuShortcutPath(), launcher);
+        IntegrationStatus startMenuShortcut = WindowsIntegration.GetStartMenuShortcutStatus(launcher);
         IntegrationStatus association = WindowsIntegration.GetFileAssociationStatus(launcher, classesPrefix);
         bool optedIn = WindowsIntegration.IsFileAssociationOptedIn(settings);
         output["shortcut"] = FormatStatus(shortcut);
@@ -323,10 +323,29 @@ internal static class SettingsCommands
             return UsageError($"--shortcut must be a .lnk file: {shortcut}");
         if (args[0] == "remove")
         {
+            string? legacyStartMenu = startMenu ? WindowsIntegration.GetLegacyStartMenuShortcutPath() : null;
+            bool exists = File.Exists(shortcut) || (legacyStartMenu is not null && File.Exists(legacyStartMenu));
             // GUI [삭제]와 같은 기준: 이 런처(--launcher)를 가리키는 --open 바로가기(.lnk)만 지운다.
-            if (!File.Exists(shortcut))
+            if (!exists)
             {
                 status = "absent";
+            }
+            else if (startMenu)
+            {
+                if (!WindowsIntegration.RemoveOwnedStartMenuShortcut(shortcut, legacyStartMenu!, launcher))
+                {
+                    InstallDiagnostics.WriteJson(new JsonObject
+                    {
+                        ["command"] = "shortcut",
+                        ["status"] = "not-owned",
+                        ["shortcut"] = shortcut,
+                        ["launcher"] = launcher,
+                        ["note"] = "The shortcut does not open this launcher with --open, so it was left in place. " +
+                                   "Pass --launcher with the HwpSaveHook.exe the shortcut points to.",
+                    });
+                    return 2;
+                }
+                status = "removed";
             }
             else if (WindowsIntegration.GetShortcutStatus(shortcut, launcher) != IntegrationStatus.Enabled)
             {
@@ -350,7 +369,8 @@ internal static class SettingsCommands
         else
         {
             if (!IsLauncherExecutable(launcher, out string? error)) return UsageError(error);
-            WindowsIntegration.CreateShortcut(shortcut, launcher);
+            if (startMenu) WindowsIntegration.CreateStartMenuShortcut(launcher);
+            else WindowsIntegration.CreateShortcut(shortcut, launcher);
         }
         InstallDiagnostics.WriteJson(new JsonObject
         {

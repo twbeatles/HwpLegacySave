@@ -205,8 +205,8 @@ public partial class MainWindow
                     ActivityStatus.Text = "한글이 이미 실행 중이라 자가 진단을 시작하지 않았습니다. 한글을 모두 닫은 뒤 다시 시도하세요.";
                     return;
                 }
-                // N-1: compatible 빌드에서 통과하면 검증 제보를 안내한다. 검증 빌드(Build 생략)는 제외한다.
-                if (outcome.Passed && plan.Build?.HasCompatibleTarget == true)
+                // N-1: 미등록 compatible 빌드에서 통과하면 검증 제보를 안내한다. 내장·온라인 검증 빌드는 제외한다.
+                if (outcome.Passed && plan.Build?.HasCompatibleTarget == true && plan.DistributedBuild is null)
                 {
                     ActivityStatus.Text = $"저장 자가 진단: {outcome.Message}\n" +
                         "이 결과를 제보하면 검증 목록에 추가할 수 있습니다. [빌드 정보 복사]로 복사해 알려주세요.";
@@ -237,11 +237,13 @@ public partial class MainWindow
                 ActivityStatus.Text = "빌드 정보를 준비하는 중입니다.";
                 try
                 {
-                    string text = await HwpInstallations.InspectWithTimeoutAsync(_ =>
+                    (string? text, string? readError) = await HwpInstallations.InspectWithTimeoutAsync<(string? Text, string? Error)>(_ =>
                     {
                         // N-1: 설치 경로는 기본으로 뺀다. CLI inspect와 같은 조립을 쓴다.
                         string? hash = SaveHookLauncher.TryHashFile(selected.HwpPath);
                         HwpBuildInfo build = HwpBuildInspector.Inspect(selected.HwpPath);
+                        if (build.Kind == HwpBuildKind.Unreadable)
+                            return (null, build.Error ?? "실행 파일을 읽을 수 없습니다.");
                         KnownHwpBuild? known = HwpBuildCatalog.Find(hash);
                         var distributed = SignedBuildCatalog.LoadCachedBuilds();
                         KnownHwpBuild? dist = known is null && hash is not null
@@ -257,9 +259,14 @@ public partial class MainWindow
                             BuildReport.ResolveProductName(known, build));
                         var fields = BuildReport.BuildFields(hash, build, known, distMatch, reason,
                             UpdateInstaller.CurrentVersion.ToString());
-                        return BuildReport.FormatHumanReadable(fields, entry);
+                        return (BuildReport.FormatHumanReadable(fields, entry), null);
                     }, cancellationToken: token);
                     token.ThrowIfCancellationRequested();
+                    if (text is null)
+                    {
+                        ActivityStatus.Text = $"한글 실행 파일을 읽지 못해 빌드 정보를 복사하지 못했습니다. ({readError})";
+                        return;
+                    }
                     try
                     {
                         Clipboard.SetText(text);

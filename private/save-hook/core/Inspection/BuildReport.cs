@@ -52,6 +52,8 @@ public static class BuildReport
         fields["architecture"] = build.IsX86 ? "x86" : build.Architecture.ToString().ToLowerInvariant();
         fields["additionalConversionPath"] = build.AdditionalConversionCallers.Count == 0
             ? "none" : string.Join(";", build.AdditionalConversionCallers);
+        if (!string.IsNullOrWhiteSpace(build.Error))
+            fields["error"] = build.Error!;
         return fields;
     }
 

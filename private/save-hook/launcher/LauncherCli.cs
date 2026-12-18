@@ -139,7 +139,7 @@ internal static class LauncherCli
             string? settings = SettingsCommands.GetSettingsDirectory();
             plan = HwpInstallations.InspectWithTimeoutAsync<LaunchPlan?>(token =>
             {
-                string? path = HwpInstallations.FindPreferred(hwp, token);
+                string? path = HwpInstallations.FindPreferred(hwp, token, settings, profiler);
                 token.ThrowIfCancellationRequested();
                 return path is null ? null : SaveHookLauncher.CreatePlan(path, profiler,
                     SaveHookLauncher.ProfilerClsid, clr, expected, forceNoHook, allowCompatible,

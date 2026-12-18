@@ -28,27 +28,49 @@ public partial class MainWindow
             await Start();
         }
 
-        private bool RefreshMode()
+        private sealed record ModeSnapshot(bool ModeAvailable, bool UseHook, string? ModeError, bool AllowCompatible, string Fingerprint);
+
+        private static ModeSnapshot ReadModeSnapshot()
+        {
+            bool modeAvailable;
+            bool useHook = false;
+            string? modeError = null;
+            try
+            {
+                useHook = SaveHookSettings.ReadHookEnabled();
+                modeAvailable = true;
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException)
+            {
+                modeAvailable = false;
+                modeError = error.Message;
+            }
+            bool allowCompatible = SaveHookSettings.ReadCompatibleEnabled();
+            string fingerprint = ReadExternalPlanFingerprint();
+            return new ModeSnapshot(modeAvailable, useHook, modeError, allowCompatible, fingerprint);
+        }
+
+        private bool ApplyModeSnapshot(ModeSnapshot snapshot)
         {
             bool previousCompatible = _allowCompatible;
             string previousFingerprint = _planInputFingerprint;
             _isUpdatingUi = true;
             try
             {
-                try
+                if (snapshot.ModeAvailable)
                 {
-                    _useHook = SaveHookSettings.ReadHookEnabled();
+                    _useHook = snapshot.UseHook;
                     _modeAvailable = true;
                     ModeSwitch.IsChecked = _useHook;
                 }
-                catch (Exception error) when (error is IOException or InvalidDataException)
+                else
                 {
                     _modeAvailable = false;
-                    ModeSettingStatus.Text = error.Message;
+                    ModeSettingStatus.Text = snapshot.ModeError ?? "";
                 }
-                _allowCompatible = SaveHookSettings.ReadCompatibleEnabled();
+                _allowCompatible = snapshot.AllowCompatible;
                 CompatSwitch.IsChecked = _allowCompatible;
-                _planInputFingerprint = ReadExternalPlanFingerprint();
+                _planInputFingerprint = snapshot.Fingerprint;
             }
             finally
             {
@@ -58,6 +80,15 @@ public partial class MainWindow
             UpdateButtons();
             return _allowCompatible != previousCompatible ||
                    !string.Equals(_planInputFingerprint, previousFingerprint, StringComparison.Ordinal);
+        }
+
+        private bool RefreshMode() => ApplyModeSnapshot(ReadModeSnapshot());
+
+        private async Task<bool> RefreshModeAsync()
+        {
+            ModeSnapshot snapshot = await Task.Run(ReadModeSnapshot);
+            if (_shutdown.IsCancellationRequested || _busy) return false;
+            return ApplyModeSnapshot(snapshot);
         }
 
         private static string ReadExternalPlanFingerprint()

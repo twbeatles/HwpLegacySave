@@ -71,6 +71,8 @@ public static class SaveSelfTest
 {
     public const string CopyFileName = "save-self-test.hwp";
     private const string ConvertedCopyFileName = "save-self-test.hwpx";
+    private const string BackupCopyFileName = "save-self-test.bak";
+    private const string LockCopyFileName = "~$save-self-test.hwp";
     private const string LegacyFolderFormat = "yyyyMMdd-HHmmss-fff";
 
     public static string DefaultRoot =>
@@ -116,10 +118,20 @@ public static class SaveSelfTest
         string folder = Path.Combine(workRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         string copy = Path.Combine(folder, CopyFileName);
-        File.Copy(sourceHwp, copy, overwrite: false);
-        // 복사본의 수정 시각을 과거로 돌려, 같은 초 안에 저장해도 변화를 알아볼 수 있게 한다.
-        File.SetLastWriteTimeUtc(copy, DateTime.UtcNow.AddMinutes(-1));
-        return Capture(copy) with { PreparedCopyPath = copy };
+        try
+        {
+            File.Copy(sourceHwp, copy, overwrite: false);
+            // 원본이 읽기 전용(ReadOnly)이면 Windows File.Copy가 사본에도 속성을 복사해 타임스탬프 변경·저장·삭제가 모두 막힌다.
+            ClearReadOnly(copy);
+            // 복사본의 수정 시각을 과거로 돌려, 같은 초 안에 저장해도 변화를 알아볼 수 있게 한다.
+            File.SetLastWriteTimeUtc(copy, DateTime.UtcNow.AddMinutes(-1));
+            return Capture(copy) with { PreparedCopyPath = copy };
+        }
+        catch
+        {
+            TryCleanupFailedPrepare(folder, copy);
+            throw;
+        }
     }
 
     /// <summary>
@@ -204,8 +216,12 @@ public static class SaveSelfTest
     /// 호출자는 사본을 만들기 전에 <see cref="CheckCanStart"/>로 먼저 확인한다.
     /// </summary>
     /// <param name="installDirectory">런처 설치 폴더. 주면 업데이트 교체와 겹치지 않게 실행 파일 사용을 표시한다.</param>
-    public static async Task<SelfTestOutcome> RunAsync(LaunchPlan plan, SelfTestSnapshot snapshot,
-        string? installDirectory = null, CancellationToken cancellationToken = default)
+    public static Task<SelfTestOutcome> RunAsync(LaunchPlan plan, SelfTestSnapshot snapshot,
+        string? installDirectory = null, CancellationToken cancellationToken = default) =>
+        RunAsync(plan, snapshot, installDirectory, isolateConsole: false, cancellationToken);
+
+    internal static async Task<SelfTestOutcome> RunAsync(LaunchPlan plan, SelfTestSnapshot snapshot,
+        string? installDirectory, bool isolateConsole, CancellationToken cancellationToken = default)
     {
         if (!plan.Hooked)
         {
@@ -214,7 +230,7 @@ public static class SaveSelfTest
         }
 
         string log = RejitLog.NewPath();
-        Process Start() => SaveHookLauncher.Launch(plan, [snapshot.CopyPath], log);
+        Process Start() => SaveHookLauncher.Launch(plan, [snapshot.CopyPath], log, isolateConsole);
         Process started;
         try
         {
@@ -314,7 +330,9 @@ public static class SaveSelfTest
         {
             string name = Path.GetFileName(entry);
             if ((!string.Equals(name, CopyFileName, StringComparison.OrdinalIgnoreCase) &&
-                 !string.Equals(name, ConvertedCopyFileName, StringComparison.OrdinalIgnoreCase)) ||
+                 !string.Equals(name, ConvertedCopyFileName, StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(name, BackupCopyFileName, StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(name, LockCopyFileName, StringComparison.OrdinalIgnoreCase)) ||
                 (File.GetAttributes(entry) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
             {
                 return null;
@@ -325,8 +343,35 @@ public static class SaveSelfTest
 
     private static void DeleteDiagnosticFiles(string folder, string[] files)
     {
-        foreach (string file in files) File.Delete(file);
+        foreach (string file in files)
+        {
+            ClearReadOnly(file);
+            File.Delete(file);
+        }
         Directory.Delete(folder);
+    }
+
+    private static void ClearReadOnly(string path)
+    {
+        FileAttributes attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReadOnly) != 0)
+        {
+            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+        }
+    }
+
+    private static void TryCleanupFailedPrepare(string folder, string copy)
+    {
+        try
+        {
+            if (File.Exists(copy))
+            {
+                ClearReadOnly(copy);
+                File.Delete(copy);
+            }
+            if (Directory.Exists(folder)) Directory.Delete(folder);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
     }
 
     private static RejitStatus ReadFinalStatus(string log, int processId, int targetToken)

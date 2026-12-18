@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Threading.Tasks;
 using HwpSaveHook.Launcher.Discovery;
 using HwpSaveHook.Launcher.Execution;
@@ -477,6 +478,279 @@ internal static class AuditHardeningTests
                 LauncherWindowController.FormatBatchExportProgress(0, 3).Contains("(1/3)") &&
                 LauncherWindowController.FormatBatchExportProgress(1, 3).Contains("(2/3)"));
         }
+
+        // --- 2026-12-18 감사 ISSUE-001 & ISSUE-004: 자가 진단 ReadOnly 원본 및 .bak 파일 정리 ---
+        {
+            string dir = h.NewTempDir();
+            try
+            {
+                string source = Path.Combine(dir, "readonly.hwp");
+                CompoundFileFixture.Create(source, FileInspectionHeaders.Hwp5, FileInspectionHeaders.DocInfo);
+                File.SetAttributes(source, FileAttributes.ReadOnly);
+                string workRoot = Path.Combine(dir, "self-test");
+
+                SelfTestSnapshot prepared = SaveSelfTest.Prepare(source, workRoot);
+                bool copyWritable = (File.GetAttributes(prepared.CopyPath) & FileAttributes.ReadOnly) == 0;
+                bool sourceStillReadOnly = (File.GetAttributes(source) & FileAttributes.ReadOnly) != 0;
+                bool discarded = SaveSelfTest.Discard(prepared);
+                h.Check("self-test: ReadOnly source prepares writable copy, preserves source attribute, and discards cleanly",
+                    copyWritable && sourceStillReadOnly && discarded && !Directory.Exists(Path.GetDirectoryName(prepared.CopyPath)));
+
+                // 15일 경과 ReadOnly 진단 사본도 Prune이 ReadOnly 해제 후 정상 삭제한다.
+                SelfTestSnapshot aged = SaveSelfTest.Prepare(source, workRoot);
+                string agedFolder = Path.GetDirectoryName(aged.CopyPath)!;
+                DateTime now = DateTime.UtcNow;
+                File.SetLastWriteTimeUtc(aged.CopyPath, now.AddDays(-15));
+                File.SetAttributes(aged.CopyPath, FileAttributes.ReadOnly);
+                Directory.SetLastWriteTimeUtc(agedFolder, now.AddDays(-15));
+                int prunedReadOnly = SaveSelfTest.Prune(workRoot, SaveSelfTest.Retention, now);
+                h.Check("self-test: Prune removes aged ReadOnly diagnostic copies",
+                    prunedReadOnly == 1 && !Directory.Exists(agedFolder));
+
+                // 한글 백업(.bak)·잠금 잔재(~$...)가 함께 있어도 Discard/Prune이 정상 정리하고, 무관 파일은 보존한다.
+                SelfTestSnapshot withBak = SaveSelfTest.Prepare(source, workRoot);
+                string bakFolder = Path.GetDirectoryName(withBak.CopyPath)!;
+                File.WriteAllText(Path.Combine(bakFolder, "save-self-test.bak"), "backup");
+                File.WriteAllText(Path.Combine(bakFolder, "~$save-self-test.hwp"), "lock");
+                bool discardedBak = SaveSelfTest.Discard(withBak);
+                h.Check("self-test: Discard cleans Hangul .bak and lock sidecars",
+                    discardedBak && !Directory.Exists(bakFolder));
+
+                SelfTestSnapshot withBakAged = SaveSelfTest.Prepare(source, workRoot);
+                string bakAgedFolder = Path.GetDirectoryName(withBakAged.CopyPath)!;
+                string bakFile = Path.Combine(bakAgedFolder, "save-self-test.bak");
+                File.WriteAllText(bakFile, "backup");
+                File.SetLastWriteTimeUtc(withBakAged.CopyPath, now.AddDays(-15));
+                File.SetLastWriteTimeUtc(bakFile, now.AddDays(-15));
+                Directory.SetLastWriteTimeUtc(bakAgedFolder, now.AddDays(-15));
+                int prunedBak = SaveSelfTest.Prune(workRoot, SaveSelfTest.Retention, now);
+                h.Check("self-test: Prune cleans aged folders containing save-self-test.bak",
+                    prunedBak == 1 && !Directory.Exists(bakAgedFolder));
+
+                SelfTestSnapshot withForeign = SaveSelfTest.Prepare(source, workRoot);
+                string foreignFolder = Path.GetDirectoryName(withForeign.CopyPath)!;
+                File.WriteAllText(Path.Combine(foreignFolder, "save-self-test.bak"), "backup");
+                File.WriteAllText(Path.Combine(foreignFolder, "notes.txt"), "user note");
+                h.Check("self-test: foreign user files still block Discard even when .bak is present",
+                    !SaveSelfTest.Discard(withForeign) && File.Exists(Path.Combine(foreignFolder, "notes.txt")));
+            }
+            finally
+            {
+                try
+                {
+                    foreach (string file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                        File.SetAttributes(file, FileAttributes.Normal);
+                    Directory.Delete(dir, recursive: true);
+                }
+                catch { /* best effort */ }
+            }
+        }
+
+        // --- 2026-12-18 감사 ISSUE-002: 시작 메뉴 표준 Programs 폴더 경로 및 레거시 정리 ---
+        {
+            string startMenuPath = WindowsIntegration.GetStartMenuShortcutPath();
+            string programsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+            h.Check("start menu: shortcut targets SpecialFolder.Programs instead of Start Menu root",
+                string.Equals(Path.GetDirectoryName(startMenuPath), programsFolder, StringComparison.OrdinalIgnoreCase));
+
+            string dir = h.NewTempDir();
+            try
+            {
+                string launcherA = Path.Combine(dir, "A", "HwpSaveHook.exe");
+                string launcherB = Path.Combine(dir, "B", "HwpSaveHook.exe");
+                Directory.CreateDirectory(Path.GetDirectoryName(launcherA)!);
+                Directory.CreateDirectory(Path.GetDirectoryName(launcherB)!);
+                File.WriteAllBytes(launcherA, [0]);
+                File.WriteAllBytes(launcherB, [0]);
+
+                string programsLink = Path.Combine(dir, "Programs", LauncherWindowController.StartMenuShortcutName);
+                string legacyLink = Path.Combine(dir, "StartMenuRoot", LauncherWindowController.StartMenuShortcutName);
+
+                // 레거시 루트에 있던 바로가기를 감지하고, 생성 시 새 Programs 위치로 옮기며 중복 제거한다.
+                WindowsIntegration.CreateShortcut(legacyLink, launcherA);
+                IntegrationStatus legacyStatus = WindowsIntegration.GetStartMenuShortcutStatusAt(programsLink, legacyLink, launcherA);
+                WindowsIntegration.CreateStartMenuShortcutAt(programsLink, legacyLink, launcherA);
+                bool migrated = File.Exists(programsLink) && !File.Exists(legacyLink) &&
+                                WindowsIntegration.GetStartMenuShortcutStatusAt(programsLink, legacyLink, launcherA) == IntegrationStatus.Enabled;
+
+                // 타 런처 소유의 레거시 바로가기는 보존하고, 자사 소유만 삭제한다.
+                WindowsIntegration.CreateShortcut(legacyLink, launcherB);
+                bool removedOwnedOnly = WindowsIntegration.RemoveOwnedStartMenuShortcut(programsLink, legacyLink, launcherA) &&
+                                        !File.Exists(programsLink) && File.Exists(legacyLink);
+                bool removedLegacyB = WindowsIntegration.RemoveOwnedStartMenuShortcut(programsLink, legacyLink, launcherB) &&
+                                      !File.Exists(legacyLink);
+
+                h.Check("start menu: detects legacy root shortcut, migrates on create, and removes only owned shortcuts",
+                    legacyStatus == IntegrationStatus.Enabled && migrated && removedOwnedOnly && removedLegacyB);
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+            }
+        }
+
+        // --- 2026-12-18 감사 ISSUE-003: ChoosePreferred의 settingsDirectory 격리 ---
+        {
+            string dir = h.NewTempDir();
+            try
+            {
+                string hwpA = Path.Combine(dir, "A", "Hwp.exe");
+                string hwpB = Path.Combine(dir, "B", "Hwp.exe");
+                Directory.CreateDirectory(Path.GetDirectoryName(hwpA)!);
+                Directory.CreateDirectory(Path.GetDirectoryName(hwpB)!);
+                File.Copy(Environment.ProcessPath!, hwpA);
+                File.Copy(Environment.ProcessPath!, hwpB);
+
+                // 실제 Hwp.exe 대신 합성 호환 빌드 2개로 격리된 온라인 카탈로그 선택을 검증한다.
+                string settingsWithB = Path.Combine(dir, "settings-with-b");
+                string settingsEmpty = Path.Combine(dir, "settings-empty");
+                Directory.CreateDirectory(settingsWithB);
+                Directory.CreateDirectory(settingsEmpty);
+
+                var (bytesA, infoA) = BuildSyntheticCompatible(dir, "SynthA");
+                var (bytesB, infoB) = BuildSyntheticCompatible(dir, "SynthB");
+                File.WriteAllBytes(hwpA, bytesA);
+                File.WriteAllBytes(hwpB, bytesB);
+                string shaB = SaveHookLauncher.ToHexHash(bytesB);
+                var entryB = new KnownHwpBuild(shaB, "한글 합성B", "13.0.0.1", infoB.Mvid!.Value, infoB.TargetToken!.Value);
+
+                // ChoosePreferred에 distributedBuilds 주입 또는 settingsDirectory 격리 시 B가 A보다 우선 선택된다.
+                string? withCatalog = HwpInstallations.ChoosePreferred([hwpA, hwpB], default, settingsWithB,
+                    profilerDllPath: null, distributedBuilds: [entryB]);
+                string? withoutCatalog = HwpInstallations.ChoosePreferred([hwpA, hwpB], default, settingsEmpty,
+                    profilerDllPath: null, distributedBuilds: []);
+                // settingsEmpty에는 캐시가 없으므로 기본 %LOCALAPPDATA% 캐시 대신 빈 격리 폴더를 읽어야 한다.
+                string? emptyDirResult = HwpInstallations.ChoosePreferred([hwpA, hwpB], default, settingsEmpty);
+                h.Check("discovery isolation: ChoosePreferred honors isolated settingsDirectory and distributedBuilds",
+                    string.Equals(withCatalog, hwpB, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(withoutCatalog, hwpA, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(emptyDirResult, hwpA, StringComparison.OrdinalIgnoreCase));
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+            }
+        }
+
+        // --- 2026-12-18 감사 ISSUE-005: 시계 역행 TTL 방어 및 다중 레코드 설정 동시 RMW 직렬화 ---
+        {
+            DateTime now = new(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+            var futureDecision = new LauncherWindowController.NormalModeDecision(new string('f', 64), "open-normal", now.AddMinutes(5));
+            h.Check("clock skew: future normal-mode decision and future catalog refresh timestamps are not treated as fresh",
+                !LauncherWindowController.ShouldReuseNormalModeDecision(futureDecision, new string('f', 64), now) &&
+                !LauncherWindowController.ShouldSkipCatalogRefresh(now.AddMinutes(5), null, now) &&
+                !LauncherWindowController.ShouldSkipCatalogRefresh(null, now.AddMinutes(5), now));
+
+            string dir = h.NewTempDir();
+            try
+            {
+                string[] shas = new string[16];
+                for (int i = 0; i < shas.Length; i++) shas[i] = i.ToString("X2") + new string('A', 62);
+                var approveTasks = new Task[4];
+                for (int w = 0; w < approveTasks.Length; w++)
+                {
+                    int worker = w;
+                    approveTasks[w] = Task.Run(() =>
+                    {
+                        for (int i = worker; i < shas.Length; i += 4)
+                            SaveHookSettings.ApproveBuild(shas[i], dir);
+                    });
+                }
+                await Task.WhenAll(approveTasks);
+                IReadOnlyList<string> approved = SaveHookSettings.ReadApprovedBuilds(dir);
+                bool allApprovedSaved = shas.All(sha => approved.Contains(sha, StringComparer.OrdinalIgnoreCase));
+
+                string[] paths = new string[8];
+                for (int i = 0; i < paths.Length; i++) paths[i] = $@"C:\HNC\Office{i}\Hwp.exe";
+                var observeTasks = new Task[4];
+                for (int w = 0; w < observeTasks.Length; w++)
+                {
+                    int worker = w;
+                    observeTasks[w] = Task.Run(() =>
+                    {
+                        for (int i = worker; i < paths.Length; i += 4)
+                            SaveHookSettings.ObserveBuild(paths[i], shas[i], $"Build {i}", dir);
+                    });
+                }
+                await Task.WhenAll(observeTasks);
+                string seenText = File.ReadAllText(SaveHookSettings.GetSeenBuildsFilePath(dir));
+                bool allSeenSaved = paths.All(path => seenText.Contains(path, StringComparison.OrdinalIgnoreCase));
+
+                h.Check("settings RMW: concurrent ApproveBuild and ObserveBuild preserve all entries without lost updates",
+                    allApprovedSaved && allSeenSaved);
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+            }
+        }
+
+        // --- 2026-12-18 감사 ISSUE-006 & 기능 공백 1: 콘솔 격리 설정 및 Unreadable BuildReport 오류 필드 ---
+        {
+            var dummyPlan = new LaunchPlan(
+                @"C:\HNC\Hwp.exe", false, "forced-no-hook", null, SaveHookLauncher.ProfilerClsid,
+                null, SaveHookLauncher.DefaultExpectedSha256, new Dictionary<string, string>(StringComparer.Ordinal));
+            ProcessStartInfo isolated = SaveHookLauncher.CreateStartInfo(dummyPlan, false, null, null, isolateConsole: true);
+            ProcessStartInfo normal = SaveHookLauncher.CreateStartInfo(dummyPlan, false, null, null, isolateConsole: false);
+            h.Check("self-test isolation: CreateStartInfo redirects stdout/stderr only when isolateConsole is requested",
+                isolated.RedirectStandardOutput && isolated.RedirectStandardError &&
+                !normal.RedirectStandardOutput && !normal.RedirectStandardError);
+
+            var unreadable = new HwpBuildInfo(HwpBuildKind.Unreadable, null, null, false, null, null, null, "file-not-found");
+            var unreadableFields = BuildReport.BuildFields(null, unreadable, null, false, "build-hash-mismatch", "1.7.6");
+            var okBuild = new HwpBuildInfo(HwpBuildKind.Managed, "13.0.0.4288", "한글 2024", true, Guid.NewGuid(), "v4.0.30319", 0x0600008D, null);
+            var okFields = BuildReport.BuildFields(new string('A', 64), okBuild, null, false, "build-hash-match", "1.7.6");
+            h.Check("build report: includes error field only when inspection failed",
+                unreadableFields.TryGetValue("error", out string? err) && err == "file-not-found" &&
+                !okFields.ContainsKey("error"));
+        }
+    }
+
+    private static (byte[] Bytes, HwpBuildInfo Info) BuildSyntheticCompatible(string dir, string marker)
+    {
+        var assembly = new System.Reflection.Emit.PersistedAssemblyBuilder(
+            new System.Reflection.AssemblyName("Hwp" + marker), typeof(object).Assembly);
+        var module = assembly.DefineDynamicModule("Hwp.exe");
+        var edition = module.DefineType("Hwp.Edition",
+            System.Reflection.TypeAttributes.Public | System.Reflection.TypeAttributes.Abstract | System.Reflection.TypeAttributes.Sealed);
+        var isEd = edition.DefineMethod("IsEducationProduct",
+            System.Reflection.MethodAttributes.Public | System.Reflection.MethodAttributes.Static, typeof(bool), Type.EmptyTypes);
+        var il = isEd.GetILGenerator();
+        il.Emit(System.Reflection.Emit.OpCodes.Ldc_I4_1);
+        il.Emit(System.Reflection.Emit.OpCodes.Ret);
+        var unique = edition.DefineMethod("GetUniqueHwpxPath",
+            System.Reflection.MethodAttributes.Public | System.Reflection.MethodAttributes.Static, typeof(string), [typeof(string)]);
+        il = unique.GetILGenerator();
+        il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+        il.Emit(System.Reflection.Emit.OpCodes.Ret);
+
+        var frame = module.DefineType("Hwp.HwpFrame", System.Reflection.TypeAttributes.Public);
+        var convert = frame.DefineMethod("ConvertToHwpxPath", System.Reflection.MethodAttributes.Public, typeof(bool),
+            [typeof(string).MakeByRefType(), typeof(string).MakeByRefType()]);
+        var body = convert.GetILGenerator();
+        body.Emit(System.Reflection.Emit.OpCodes.Call, isEd);
+        body.Emit(System.Reflection.Emit.OpCodes.Pop);
+        body.Emit(System.Reflection.Emit.OpCodes.Ldarg_1);
+        body.Emit(System.Reflection.Emit.OpCodes.Ldind_Ref);
+        body.Emit(System.Reflection.Emit.OpCodes.Call, unique);
+        body.Emit(System.Reflection.Emit.OpCodes.Pop);
+        body.Emit(System.Reflection.Emit.OpCodes.Ldc_I4_0);
+        body.Emit(System.Reflection.Emit.OpCodes.Ret);
+        frame.CreateType();
+        edition.CreateType();
+
+        var metadata = assembly.GenerateMetadata(out var ilStream, out var fieldData);
+        var header = new System.Reflection.PortableExecutable.PEHeaderBuilder(
+            machine: System.Reflection.PortableExecutable.Machine.I386,
+            imageCharacteristics: System.Reflection.PortableExecutable.Characteristics.ExecutableImage |
+                                  System.Reflection.PortableExecutable.Characteristics.Bit32Machine);
+        var pe = new System.Reflection.PortableExecutable.ManagedPEBuilder(
+            header, new System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata), ilStream, mappedFieldData: fieldData,
+            flags: System.Reflection.PortableExecutable.CorFlags.ILOnly | System.Reflection.PortableExecutable.CorFlags.Requires32Bit);
+        var blob = new System.Reflection.Metadata.BlobBuilder();
+        pe.Serialize(blob);
+        byte[] bytes = blob.ToArray();
+        return (bytes, HwpBuildInspector.InspectImage(bytes));
     }
 
     private sealed class AuditCancelInteraction(Action onNormalMode) : ITransparentInteraction

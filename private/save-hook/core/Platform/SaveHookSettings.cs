@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
 namespace HwpSaveHook.Launcher.Platform;
 
 /// <summary>
@@ -169,24 +172,31 @@ public static class SaveHookSettings
     {
         if (!IsSha256Hex(sha256)) throw new ArgumentException("SHA-256은 16진수 64자여야 합니다.", nameof(sha256));
         string normalized = sha256.ToUpperInvariant();
-        List<string> builds = ReadApprovedBuilds(settingsDirectory).ToList();
-        if (builds.Contains(normalized, StringComparer.Ordinal)) return;
-        builds.Add(normalized);
-        // 한컴 업데이트마다 한 줄씩 늘어나므로 최근 32개만 남긴다.
-        WriteSettingAtomic(GetApprovedBuildsFilePath(settingsDirectory),
-            string.Join("\n", builds.Skip(Math.Max(0, builds.Count - 32))) + "\n", settingsDirectory);
+        WithSettingsLock(settingsDirectory, () =>
+        {
+            List<string> builds = ReadApprovedBuilds(settingsDirectory).ToList();
+            if (builds.Contains(normalized, StringComparer.Ordinal)) return true;
+            builds.Add(normalized);
+            // 한컴 업데이트마다 한 줄씩 늘어나므로 최근 32개만 남긴다.
+            WriteSettingAtomic(GetApprovedBuildsFilePath(settingsDirectory),
+                string.Join("\n", builds.Skip(Math.Max(0, builds.Count - 32))) + "\n", settingsDirectory);
+            return true;
+        });
     }
 
     /// <summary>승인을 취소한다. 지운 것이 있으면 true. 같은 빌드의 최근 더블클릭 결정 캐시도 함께 지운다.</summary>
     public static bool RevokeBuild(string sha256, string? settingsDirectory = null)
     {
         string normalized = sha256.Trim().ToUpperInvariant();
-        ClearNormalModeDecisionIfMatches(normalized, settingsDirectory);
-        List<string> builds = ReadApprovedBuilds(settingsDirectory).ToList();
-        if (!builds.Remove(normalized)) return false;
-        WriteSettingAtomic(GetApprovedBuildsFilePath(settingsDirectory),
-            builds.Count == 0 ? "" : string.Join("\n", builds) + "\n", settingsDirectory);
-        return true;
+        return WithSettingsLock(settingsDirectory, () =>
+        {
+            ClearNormalModeDecisionIfMatches(normalized, settingsDirectory);
+            List<string> builds = ReadApprovedBuilds(settingsDirectory).ToList();
+            if (!builds.Remove(normalized)) return false;
+            WriteSettingAtomic(GetApprovedBuildsFilePath(settingsDirectory),
+                builds.Count == 0 ? "" : string.Join("\n", builds) + "\n", settingsDirectory);
+            return true;
+        });
     }
 
     internal static bool IsSha256Hex(string? value) =>
@@ -211,22 +221,25 @@ public static class SaveHookSettings
     {
         try
         {
-            List<SeenBuild> entries = ReadSeenBuilds(settingsDirectory);
-            int index = entries.FindIndex(entry => string.Equals(entry.Path, hwpPath, StringComparison.OrdinalIgnoreCase));
-            string normalized = sha256.ToUpperInvariant();
-            string cleanLabel = CleanSeenField(label);
-            if (index >= 0)
+            return WithSettingsLock(settingsDirectory, () =>
             {
-                SeenBuild entry = entries[index];
-                if (string.Equals(entry.Sha, normalized, StringComparison.OrdinalIgnoreCase)) return entry.PendingPrevious;
-                string previous = entry.PendingPrevious ?? (string.IsNullOrWhiteSpace(entry.Label) ? "이전 빌드" : entry.Label);
-                entries[index] = new SeenBuild(hwpPath, normalized, cleanLabel, previous);
+                List<SeenBuild> entries = ReadSeenBuilds(settingsDirectory);
+                int index = entries.FindIndex(entry => string.Equals(entry.Path, hwpPath, StringComparison.OrdinalIgnoreCase));
+                string normalized = sha256.ToUpperInvariant();
+                string cleanLabel = CleanSeenField(label);
+                if (index >= 0)
+                {
+                    SeenBuild entry = entries[index];
+                    if (string.Equals(entry.Sha, normalized, StringComparison.OrdinalIgnoreCase)) return entry.PendingPrevious;
+                    string previous = entry.PendingPrevious ?? (string.IsNullOrWhiteSpace(entry.Label) ? "이전 빌드" : entry.Label);
+                    entries[index] = new SeenBuild(hwpPath, normalized, cleanLabel, previous);
+                    WriteSeenBuilds(entries, settingsDirectory);
+                    return previous;
+                }
+                entries.Add(new SeenBuild(hwpPath, normalized, cleanLabel, null));
                 WriteSeenBuilds(entries, settingsDirectory);
-                return previous;
-            }
-            entries.Add(new SeenBuild(hwpPath, normalized, cleanLabel, null));
-            WriteSeenBuilds(entries, settingsDirectory);
-            return null;
+                return null;
+            });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
         {
@@ -242,12 +255,16 @@ public static class SaveHookSettings
     {
         try
         {
-            List<SeenBuild> entries = ReadSeenBuilds(settingsDirectory);
-            int index = entries.FindIndex(entry => string.Equals(entry.Path, hwpPath, StringComparison.OrdinalIgnoreCase) &&
-                                                   string.Equals(entry.Sha, sha256, StringComparison.OrdinalIgnoreCase));
-            if (index < 0 || entries[index].PendingPrevious is null) return;
-            entries[index] = entries[index] with { PendingPrevious = null };
-            WriteSeenBuilds(entries, settingsDirectory);
+            WithSettingsLock(settingsDirectory, () =>
+            {
+                List<SeenBuild> entries = ReadSeenBuilds(settingsDirectory);
+                int index = entries.FindIndex(entry => string.Equals(entry.Path, hwpPath, StringComparison.OrdinalIgnoreCase) &&
+                                                       string.Equals(entry.Sha, sha256, StringComparison.OrdinalIgnoreCase));
+                if (index < 0 || entries[index].PendingPrevious is null) return false;
+                entries[index] = entries[index] with { PendingPrevious = null };
+                WriteSeenBuilds(entries, settingsDirectory);
+                return true;
+            });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException) { }
     }
@@ -559,6 +576,52 @@ public static class SaveHookSettings
             if (File.Exists(path)) File.Delete(path);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { }
+    }
+
+    /// <summary>
+    /// 다중 레코드 설정 파일(approved-builds.txt·seen-builds.txt)의 Read-Modify-Write 구간을
+    /// 설정 폴더별 로컬 뮤텍스로 직렬화해 동시 실행 시 변경 유실(Lost Update)을 막는다.
+    /// </summary>
+    private static T WithSettingsLock<T>(string? settingsDirectory, Func<T> operation)
+    {
+        string key;
+        try
+        {
+            string normalized = Path.GetFullPath(settingsDirectory ?? DefaultSettingsDirectory)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .ToUpperInvariant();
+            using SHA256 hash = SHA256.Create();
+            key = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(normalized)), 0, 16).Replace("-", "");
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return operation();
+        }
+
+        Mutex? mutex = null;
+        bool owns = false;
+        try
+        {
+            mutex = new Mutex(false, $@"Local\HwpSaveHook.Settings.{key}");
+            try { owns = mutex.WaitOne(TimeSpan.FromSeconds(3)); }
+            catch (AbandonedMutexException) { owns = true; }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // 승격/비승격 프로세스 간 뮤텍스 ACL 충돌 시에도 개별 파일은 원자적 교체로 안전하게 진행한다.
+            mutex?.Dispose();
+            mutex = null;
+        }
+
+        try
+        {
+            return operation();
+        }
+        finally
+        {
+            if (owns) mutex?.ReleaseMutex();
+            mutex?.Dispose();
+        }
     }
 
     private static bool IsReadOnlyFile(string path)

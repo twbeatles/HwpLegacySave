@@ -54,7 +54,7 @@ internal static class InstallDiagnostics
             string? configuredPath = SaveHookSettings.ReadSelectedPathRaw(settings);
             IReadOnlyList<KnownHwpBuild> distributedBuilds = SignedBuildCatalog.LoadCachedBuilds(settings);
             var all = HwpInstallations.FindAll(token);
-            string? preferred = HwpInstallations.ChoosePreferred(all, token);
+            string? preferred = HwpInstallations.ChoosePreferred(all, token, settings, distributedBuilds: distributedBuilds);
             string? configured = configuredPath is null ? null : HwpInstallations.TryValidateSavedPath(configuredPath, token);
             if (configured is not null && !all.Contains(configured, StringComparer.OrdinalIgnoreCase))
                 all = all.Concat(new[] { configured }).ToArray();
@@ -123,7 +123,7 @@ internal static class InstallDiagnostics
             {
                 output = HwpInstallations.InspectWithTimeoutAsync(token =>
                 {
-                    string? path = HwpInstallations.FindPreferred(hwp, token);
+                    string? path = HwpInstallations.FindPreferred(hwp, token, settings);
                     return path is null ? null : InspectBuild(path, settings, token);
                 })
                     .GetAwaiter().GetResult();

@@ -443,6 +443,21 @@ internal static class CliTests
                 }, "builds-refresh");
                 h.Check("CLI builds-*: sign/verify file errors return exit 2 while builds-refresh failures return exit 5",
                     missingCatalogSource.Code == 2 && missingCatalogVerify.Code == 2 && badCatalogRefresh.Code == 5);
+
+                // --- 2026-12-18 감사 ISSUE-006: self-test --json-out 옵션 및 순수 JSON 출력 ---
+                string selfTestDoc = Path.Combine(settingsDir, "sample.hwp");
+                CompoundFileFixture.Create(selfTestDoc, FileInspectionHeaders.Hwp5, FileInspectionHeaders.DocInfo);
+                string selfTestStubHwp = Path.Combine(settingsDir, "self-test-stub", "Hwp.exe");
+                Directory.CreateDirectory(Path.GetDirectoryName(selfTestStubHwp)!);
+                File.Copy(Environment.ProcessPath!, selfTestStubHwp, overwrite: true); // 비호환 실행 파일 -> not-hooked (exit 5)
+                string jsonOutFile = Path.Combine(settingsDir, "self-test-out", "result.json");
+                var selfTestResult = await RunCliEnv(settingsEnv, "self-test",
+                    "--file", selfTestDoc, "--hwp", selfTestStubHwp, "--json-out", jsonOutFile);
+                bool jsonOutValid = File.Exists(jsonOutFile) &&
+                    File.ReadAllText(jsonOutFile).Contains("\"status\": \"not-hooked\"") &&
+                    selfTestResult.Output.Contains("\"status\": \"not-hooked\"");
+                h.Check("CLI self-test: --json-out writes structured JSON alongside stdout",
+                    selfTestResult.Code == 5 && jsonOutValid);
             }
             finally
             {

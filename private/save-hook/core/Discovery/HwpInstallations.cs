@@ -61,7 +61,11 @@ public static class HwpInstallations
         }
     }
 
-    public static string? FindPreferred(string? explicitPath = null, CancellationToken cancellationToken = default)
+    public static string? FindPreferred(string? explicitPath = null, CancellationToken cancellationToken = default) =>
+        FindPreferred(explicitPath, cancellationToken, settingsDirectory: null, profilerDllPath: null);
+
+    internal static string? FindPreferred(string? explicitPath, CancellationToken cancellationToken,
+        string? settingsDirectory, string? profilerDllPath = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (explicitPath is not null)
@@ -72,13 +76,17 @@ public static class HwpInstallations
             return matches.FirstOrDefault();
         }
 
-        return ChoosePreferred(Discover(cancellationToken), cancellationToken);
+        return ChoosePreferred(Discover(cancellationToken), cancellationToken, settingsDirectory, profilerDllPath);
     }
 
     public static string? ChoosePreferred(IEnumerable<string> candidates, CancellationToken cancellationToken = default) =>
+        ChoosePreferred(candidates, cancellationToken, settingsDirectory: null, profilerDllPath: null);
+
+    internal static string? ChoosePreferred(IEnumerable<string> candidates, CancellationToken cancellationToken,
+        string? settingsDirectory, string? profilerDllPath = null, IReadOnlyList<KnownHwpBuild>? distributedBuilds = null) =>
         ChooseCandidate(candidates, SaveHookLauncher.DefaultExpectedSha256, cancellationToken,
-            distributedBuilds: Update.SignedBuildCatalog.LoadCachedBuilds(),
-            x64ProfilerAvailable: SaveHookLauncher.HasX64Profiler());
+            distributedBuilds: distributedBuilds ?? Update.SignedBuildCatalog.LoadCachedBuilds(settingsDirectory),
+            x64ProfilerAvailable: SaveHookLauncher.HasX64Profiler(profilerDllPath));
 
     /// <summary>붙여넣은 실행 파일, 바로가기 또는 폴더를 실행 가능한 한글 경로로 변환한다.</summary>
     public static IReadOnlyList<string> ResolveInput(string input, CancellationToken cancellationToken = default)

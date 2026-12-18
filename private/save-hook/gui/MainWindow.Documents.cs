@@ -129,10 +129,12 @@ public partial class MainWindow
                     }
                     catch (HwpxExportCanceledException error)
                     {
-                        // 취소와 함께 정리 불확실 안내가 온 경우 메시지를 살린다.
+                        // 취소와 함께 정리 불확실 안내가 온 경우 메시지를 살리고, 앞선 파일의 별도 경고도 중복 없이 보존한다.
                         skipped = plan.Count - done - failures.Count;
+                        string? extraWarning = cleanupWarning is not null && error.Message.Contains(cleanupWarning)
+                            ? null : cleanupWarning;
                         ActivityStatus.Text = "변환을 중단했습니다. " +
-                            LauncherWindowController.FormatBatchExportSummary(done, failures, skipped) +
+                            LauncherWindowController.FormatBatchExportSummary(done, failures, skipped, extraWarning) +
                             $"\n{error.Message}";
                         return;
                     }

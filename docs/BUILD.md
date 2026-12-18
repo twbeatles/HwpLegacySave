@@ -125,16 +125,16 @@ GUI의 스위치·버튼마다 대응하는 CLI 명령이 있습니다. 환경�
 | 바탕화면 아이콘 / 시작 메뉴 항목 [만들기]/[삭제] | `shortcut create\|remove [--launcher HwpSaveHook.exe] [--shortcut FILE.lnk\|--start-menu]` |
 | 한글 문서 더블클릭에도 적용 | `associate on\|off [--launcher HwpSaveHook.exe]` |
 | [이 빌드에 실험 적용] / [이 빌드의 실험 적용 취소] | `approve-build SHA256\|--hwp Hwp.exe`, `revoke-build SHA256\|--hwp Hwp.exe` |
-| [저장 자가 진단…] | `self-test --file DOC.hwp [--hwp PATH] [--profiler DLL] [--work-dir DIR] [--allow-compatible]` (CLI 출력 폴더에는 프로파일러가 없으므로 보통 `--profiler`로 `HwpSaveHookProfiler.dll`을 지정) |
+| [저장 자가 진단…] | `self-test --file DOC.hwp [--hwp PATH] [--profiler DLL] [--work-dir DIR] [--json-out FILE] [--allow-compatible]` (CLI 출력 폴더에는 프로파일러가 없으므로 보통 `--profiler`로 `HwpSaveHookProfiler.dll`을 지정; `--json-out`으로 결과 JSON을 파일에 따로 저장 가능) |
 | 화면 전체 상태 | `status [--launcher HwpSaveHook.exe]` (`startMenuShortcut`, `approvedBuilds`, `buildCatalog` 포함) |
 
-자가 진단은 적용할 수 없는 빌드이거나 한글이 이미 실행 중이면 사본을 만들기 전에 종료 코드 5를 반환합니다. 통과하면 종료 코드 0을 반환하고 사본 정리를 시도합니다. 저장하지 않으면 3, HWPX 변환이 확인되면 4, 고정이 실행되지 않았거나 판정할 수 없으면 5를 반환합니다. JSON의 `copy`는 사본이 남아 있을 때 경로를 담습니다. 기본 작업 경로는 `%LOCALAPPDATA%\HwpSaveHook\self-test`이며 `--work-dir`로 바꿀 수 있습니다. 다음 자가 진단은 같은 작업 경로에서 14일이 지난 진단 산출물을 정리합니다. 다른 파일이나 하위 폴더가 있는 작업 폴더와 이번에 원본으로 고른 파일의 폴더는 보존합니다.
+자가 진단은 적용할 수 없는 빌드이거나 한글이 이미 실행 중이면 사본을 만들기 전에 종료 코드 5를 반환합니다. 원본이 읽기 전용이어도 사본에서는 읽기 전용 속성을 해제해 시험 저장과 정리가 막히지 않게 합니다. 통과하면 종료 코드 0을 반환하고 사본(한글이 만든 `save-self-test.bak` 포함) 정리를 시도합니다. 저장하지 않으면 3, HWPX 변환이 확인되면 4, 고정이 실행되지 않았거나 판정할 수 없으면 5를 반환합니다. JSON의 `copy`는 사본이 남아 있을 때 경로를 담습니다. 기본 작업 경로는 `%LOCALAPPDATA%\HwpSaveHook\self-test`이며 `--work-dir`로 바꿀 수 있습니다. 다음 자가 진단은 같은 작업 경로에서 14일이 지난 진단 산출물을 정리합니다. 다른 파일이나 하위 폴더가 있는 작업 폴더와 이번에 원본으로 고른 파일의 폴더는 보존합니다.
 
 바로가기와 더블클릭 연동은 CLI가 아니라 GUI 실행 파일을 가리켜야 하므로 `--launcher`로 `HwpSaveHook.exe`를 지정합니다. 기본값은 CLI 옆의 `HwpSaveHook.exe`인데, CLI 빌드 출력과 배포 폴더는 서로 다르고 릴리스 ZIP에는 CLI가 없으므로 보통 직접 지정해야 합니다. `--launcher`는 업데이트 스모크와 같은 기준으로 확인합니다. 같은 폴더에 `HwpSaveHook.exe`(관리 코드), `HwpSaveHook.exe.config`, `profiler\HwpSaveHookProfiler.dll`(x86)이 있어야 하며, 이름만 같은 파일이나 다른 이름의 실행 파일은 입력 오류(2)로 거부합니다.
 
 GUI와 다른 점:
 
-- `shortcut create|remove`는 `--shortcut` 경로가 `.lnk`가 아니면 입력 오류(2)를 반환합니다. `shortcut remove`는 GUI [삭제]와 같은 기준으로 `--launcher`를 `--open`으로 여는 `.lnk`만 지우며, 다른 런처 사본을 가리키면 `{"status": "not-owned"}`와 종료 코드 2로 남겨 두고, 파일이 없으면 `{"status": "absent"}`(0)입니다.
+- `shortcut create|remove`는 `--shortcut` 경로가 `.lnk`가 아니면 입력 오류(2)를 반환합니다. `shortcut remove`는 GUI [삭제]와 같은 기준으로 `--launcher`를 `--open`으로 여는 `.lnk`만 지우며, 다른 런처 사본을 가리키면 `{"status": "not-owned"}`와 종료 코드 2로 남겨 두고, 파일이 없으면 `{"status": "absent"}`(0)입니다. `--start-menu`는 Windows 표준 시작 메뉴 폴더(`%APPDATA%\Microsoft\Windows\Start Menu\Programs`)에 생성하며, 이전 버전이 시작 메뉴 루트에 남긴 소유 바로가기도 함께 정리합니다.
 - `shortcut create`의 아이콘은 런처 아이콘입니다. GUI는 선택한 한글의 `Hwp.exe` 아이콘을 씁니다.
 - `--shortcut`을 생략하면 실제 바탕화면의 바로가기를 만들거나 지웁니다.
 
