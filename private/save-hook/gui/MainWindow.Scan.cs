@@ -51,15 +51,15 @@ public partial class MainWindow
         /// </summary>
         private async void InstallationChoices_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_busy || InstallationChoices.SelectedItem is not string path) return;
-            HwpPath.Text = path;
+            if (_isUpdatingUi || _busy || InstallationChoices.SelectedItem is not string path) return;
+            if (_pathEditorOpen) HwpPath.Text = path;
             if (InstallationChoices.IsDropDownOpen) return;
             await SelectPath(path);
         }
 
         private async void InstallationChoices_DropDownClosed(object sender, EventArgs e)
         {
-            if (_busy || InstallationChoices.SelectedItem is not string path) return;
+            if (_isUpdatingUi || _busy || InstallationChoices.SelectedItem is not string path) return;
             if (string.Equals(path, _plan?.HwpPath, StringComparison.OrdinalIgnoreCase)) return;
             await SelectPath(path);
         }
@@ -94,30 +94,68 @@ public partial class MainWindow
         {
             await RunOperation(async () =>
             {
-                ActivityStatus.Text = "지정한 경로를 확인하는 중입니다.";
-                var (matches, plan) = await HwpInstallations.InspectWithTimeoutAsync(token =>
+                bool planCommitted = false;
+                bool preserveMultipleChoices = false;
+                try
                 {
-                    var paths = HwpInstallations.ResolveInput(input, token);
-                    return (paths, paths.Count == 1 ? CreatePlan(paths[0]) : null);
-                });
-                if (plan is null)
-                {
-                    if (matches.Count > 1)
-                        ShowPaths(matches, selectedPath: null);
-                    HwpPath.Text = matches.Count > 1 ? input : _plan?.HwpPath ?? input;
-                    ActivityStatus.Text = matches.Count == 0
-                        ? LauncherWindowController.FormatPathNotFound(input, _plan)
-                        : "이 위치에 한글이 여러 개 있습니다. 위 목록에서 사용할 한글을 고르세요.";
-                    return;
-                }
+                    ActivityStatus.Text = "지정한 경로를 확인하는 중입니다.";
+                    var (matches, plan) = await HwpInstallations.InspectWithTimeoutAsync(token =>
+                    {
+                        var paths = HwpInstallations.ResolveInput(input, token);
+                        return (paths, paths.Count == 1 ? CreatePlan(paths[0]) : null);
+                    });
+                    if (plan is null)
+                    {
+                        if (matches.Count > 1)
+                        {
+                            preserveMultipleChoices = true;
+                            ShowPaths(matches, selectedPath: null);
+                            HwpPath.Text = input;
+                        }
+                        else if (_plan is null)
+                        {
+                            HwpPath.Text = input;
+                        }
+                        ActivityStatus.Text = matches.Count == 0
+                            ? LauncherWindowController.FormatPathNotFound(input, _plan)
+                            : "이 위치에 한글이 여러 개 있습니다. 위 목록에서 사용할 한글을 고르세요.";
+                        return;
+                    }
 
-                SaveHookSettings.WriteSelectedPath(plan.HwpPath);
-                var previous = InstallationChoices.ItemsSource as string[] ?? [];
-                ShowPaths(previous, plan.HwpPath);
-                _pathEditorOpen = false;
-                ShowPlan(plan, manual: true);
-                ShowStatusWithBuildNotice("이 한글을 사용합니다. 바탕화면 아이콘과 문서 더블클릭에도 적용됩니다.");
+                    SaveHookSettings.WriteSelectedPath(plan.HwpPath);
+                    var previous = InstallationChoices.ItemsSource as string[] ?? [];
+                    ShowPaths(previous, plan.HwpPath);
+                    _pathEditorOpen = false;
+                    ShowPlan(plan, manual: true);
+                    planCommitted = true;
+                    ShowStatusWithBuildNotice("이 한글을 사용합니다. 바탕화면 아이콘과 문서 더블클릭에도 적용됩니다.");
+                }
+                finally
+                {
+                    if (!planCommitted && !preserveMultipleChoices && _plan is LaunchPlan existing)
+                    {
+                        SyncSelectionToPlan(existing);
+                    }
+                }
             });
+        }
+
+        private void SyncSelectionToPlan(LaunchPlan existing)
+        {
+            _isUpdatingUi = true;
+            try
+            {
+                HwpPath.Text = existing.HwpPath;
+                if (InstallationChoices.ItemsSource is IEnumerable<string> items)
+                {
+                    InstallationChoices.SelectedItem = items.FirstOrDefault(path =>
+                        string.Equals(path, existing.HwpPath, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
         }
 
         private async Task Scan(bool useAutomatic = false)
@@ -212,10 +250,18 @@ public partial class MainWindow
             string[] choices = selectedPath is null
                 ? paths.ToArray()
                 : paths.Concat(new[] { selectedPath }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            InstallationChoices.ItemsSource = choices;
-            InstallationChoices.SelectedItem = choices.FirstOrDefault(path =>
-                string.Equals(path, selectedPath, StringComparison.OrdinalIgnoreCase));
-            InstallationChoices.Visibility = choices.Length > (showSingleCandidate ? 0 : 1) ? Visibility.Visible : Visibility.Collapsed;
+            _isUpdatingUi = true;
+            try
+            {
+                InstallationChoices.ItemsSource = choices;
+                InstallationChoices.SelectedItem = choices.FirstOrDefault(path =>
+                    string.Equals(path, selectedPath, StringComparison.OrdinalIgnoreCase));
+                InstallationChoices.Visibility = choices.Length > (showSingleCandidate ? 0 : 1) ? Visibility.Visible : Visibility.Collapsed;
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
         }
 
         private void ShowPlan(LaunchPlan? plan, bool manual)

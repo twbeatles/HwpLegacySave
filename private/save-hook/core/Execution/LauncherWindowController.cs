@@ -459,4 +459,20 @@ internal static class LauncherWindowController
         TimeSpan elapsed = nowUtc - stored.DecidedUtc;
         return elapsed >= TimeSpan.Zero && elapsed < (lifetime ?? TimeSpan.FromSeconds(60));
     }
+
+    /// <summary>자가 진단 중 사용자가 취소했을 때 열린 임시 사본 창 닫기를 안내하는 문구.</summary>
+    public const string SelfTestCanceledMessage =
+        "자가 진단을 취소했습니다. 이미 열린 한글 창(임시 진단 복사본)이 있으면 닫아 주세요.";
+
+    /// <summary>시작 시 변환 감지·업데이트 결과·빌드 변경 안내를 누락 없이 합친다.</summary>
+    public static string ComposeStartupNotice(string? conversionAlert, string? updateNotice, string? buildNotice) =>
+        JoinStatus(conversionAlert, JoinStatus(updateNotice, buildNotice));
+
+    /// <summary>
+    /// 비동기 자동 업데이트 확인 결과가 상태 문구(ActivityStatus)를 갱신해도 되는지 판정한다.
+    /// 시작 이후 다른 사용자 작업이 실행됐으면 버튼 텍스트만 바꾸고 상태 문구는 덮어쓰지 않는다.
+    /// </summary>
+    public static bool ShouldApplyBackgroundUpdateStatus(bool userInitiated, bool busy, bool keepStatus,
+        int startGeneration, int currentGeneration) =>
+        userInitiated || (!busy && !keepStatus && startGeneration == currentGeneration);
 }

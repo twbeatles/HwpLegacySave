@@ -47,6 +47,7 @@ public partial class MainWindow
                 if (userInitiated) ActivityStatus.Text = "이미 새 버전을 확인하는 중입니다.";
                 return;
             }
+            int startGeneration = _operationGeneration;
             async Task Check(CancellationToken token)
             {
                 _checkingUpdate = true;
@@ -57,7 +58,11 @@ public partial class MainWindow
                     token.ThrowIfCancellationRequested();
                     _pendingUpdate = manifest;
                     UpdateButton.Content = manifest is null ? "업데이트 확인" : $"{FormatVersion(manifest.Version)} 설치";
-                    if (!userInitiated && (_busy || keepStatus)) return; // 진행 중인 작업이나 직전 결과의 안내 문구를 덮지 않는다.
+                    if (!LauncherWindowController.ShouldApplyBackgroundUpdateStatus(
+                            userInitiated, _busy, keepStatus, startGeneration, _operationGeneration))
+                    {
+                        return; // 진행 중인 작업이나 이후 사용자 작업·직전 결과의 안내 문구를 덮지 않는다.
+                    }
                     if (manifest is not null)
                     {
                         ActivityStatus.Text = $"새 버전 {FormatVersion(manifest.Version)}이 있습니다. '{UpdateButton.Content}'를 눌러 설치하세요.";
@@ -71,7 +76,11 @@ public partial class MainWindow
                 catch (ManifestExpiredException error) when (!userInitiated)
                 {
                     // 만료는 설정 문제가 아니라 방치하면 구버전에 머무르므로 한 번만 알린다.
-                    if (!_busy && !keepStatus) ActivityStatus.Text = $"업데이트 정보를 확인할 수 없습니다. {error.Message}";
+                    if (LauncherWindowController.ShouldApplyBackgroundUpdateStatus(
+                            userInitiated: false, _busy, keepStatus, startGeneration, _operationGeneration))
+                    {
+                        ActivityStatus.Text = $"업데이트 정보를 확인할 수 없습니다. {error.Message}";
+                    }
                 }
                 catch (Exception error) when (!userInitiated && error is IOException or InvalidDataException or FormatException
                                               or System.Security.Cryptography.CryptographicException or InvalidOperationException
@@ -241,6 +250,7 @@ public partial class MainWindow
         private void Shortcut_Click(object sender, RoutedEventArgs e)
         {
             if (_busy) return;
+            _operationGeneration++;
             string shortcutPath = WindowsIntegration.GetDesktopShortcutPath();
             string launcherExe = WindowsIntegration.GetCurrentLauncherExecutablePath();
 
@@ -271,6 +281,7 @@ public partial class MainWindow
         private void StartMenu_Click(object sender, RoutedEventArgs e)
         {
             if (_busy) return;
+            _operationGeneration++;
             string shortcutPath = WindowsIntegration.GetStartMenuShortcutPath();
             string launcherExe = WindowsIntegration.GetCurrentLauncherExecutablePath();
 

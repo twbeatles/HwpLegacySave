@@ -11,6 +11,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HwpSaveHook.Launcher;
@@ -50,6 +51,16 @@ using HwpSaveHook.Launcher.Update;
 //   --force-no-hook         게이트 무시하고 후킹 없이 그냥 실행
 //   --allow-compatible      검증되지 않았지만 대상 메서드 구조가 같은 빌드에도 후킹(실험)
 //   -- <args...>            이후 인자는 Hwp.exe에 그대로 전달
+
+// 코드페이지(CP949/CP437 등)와 무관하게 리다이렉션·파이프에서도 BOM 없는 유효한 UTF-8 JSON을 출력한다.
+try
+{
+    Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+}
+catch (IOException)
+{
+    // 닫힌 표준 출력 핸들 환경에서도 프로세스 진입을 막지 않는다.
+}
 
 if (args.Length > 0 && args[0] == "--export-worker")
 {

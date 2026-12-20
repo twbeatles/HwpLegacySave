@@ -115,16 +115,20 @@ public static class TransparentRunner
             string? previousBuild = await Task.Run(() => ops.ObserveBuild(plan), cancellationToken).ConfigureAwait(false);
 
             // E-4: 미지원 빌드를 만나면 온라인 검증 목록을 그 자리에서 한 번 확인한다.
-            // 내장·캐시 목록에 이미 있는 빌드는 네트워크 없이 건너뛴다. 실패는 조용히 기존 확인 창으로 간다.
+            // 다중 문서 동시 실행 시 첫 프로세스의 갱신이 끝날 때까지 잠금으로 직렬화하고,
+            // 잠금을 얻은 뒤 먼저 로컬 캐시를 재확인해 이미 갱신됐으면 네트워크 없이 즉시 후킹 계획으로 전환한다.
             if (ShouldAskNormalMode(useHook, plan) && plan.ActualSha256 is string unknownSha &&
                 HwpBuildCatalog.Find(unknownSha) is null && plan.DistributedBuild is null)
             {
-                bool changed = await Task.Run(() => ops.TryRefreshCatalog(cancellationToken), cancellationToken).ConfigureAwait(false);
-                if (changed)
+                LaunchPlan beforeRefresh = plan;
+                plan = await Task.Run(() => ops.WithCatalogRefreshLock(() =>
                 {
-                    LaunchPlan beforeRefresh = plan;
-                    plan = await Task.Run(() => ops.ReplanAfterRefresh(beforeRefresh), cancellationToken).ConfigureAwait(false);
-                }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    LaunchPlan cachedPlan = ops.ReplanAfterRefresh(beforeRefresh);
+                    if (!ShouldAskNormalMode(useHook, cachedPlan)) return cachedPlan;
+                    ops.TryRefreshCatalog(cancellationToken);
+                    return ops.ReplanAfterRefresh(beforeRefresh);
+                }), cancellationToken).ConfigureAwait(false);
             }
 
             if (ShouldAskNormalMode(useHook, plan))
@@ -336,6 +340,9 @@ internal sealed record TransparentOperations(
     /// <summary>E-5: 일반 모드 확인 창을 한 번만 띄우는 잠금. 설치 선택과 같은 뮤텍스를 쓴다.</summary>
     public Func<Func<NormalModeChoice>, NormalModeChoice> WithNormalModeLock { get; init; } = action => action();
 
+    /// <summary>E-4: 동시 --open 프로세스의 온라인 검증 목록 갱신을 직렬화하는 잠금.</summary>
+    public Func<Func<LaunchPlan>, LaunchPlan> WithCatalogRefreshLock { get; init; } = action => action();
+
     /// <summary>E-4: 서명된 온라인 검증 목록을 짧은 제한 시간으로 갱신한다. 바뀌면 true. 기본은 false(테스트).</summary>
     public Func<CancellationToken, bool> TryRefreshCatalog { get; init; } = _ => false;
 
@@ -343,6 +350,7 @@ internal sealed record TransparentOperations(
     public Func<LaunchPlan, LaunchPlan> ReplanAfterRefresh { get; init; } = plan => plan;
 
     private const string ChoiceMutexName = @"Local\HwpSaveHook.InstallChoice";
+    private const string CatalogRefreshMutexName = @"Local\HwpSaveHook.CatalogRefresh";
 
     /// <summary>
     /// 설치 선택 창을 한 번에 하나만 띄운다. 같은 스레드에서 잡고 놓는다(뮤텍스는 스레드 소유).
@@ -423,6 +431,7 @@ internal sealed record TransparentOperations(
         },
         TryRefreshCatalog = TryRefreshCatalogDefault,
         ReplanAfterRefresh = ReplanAfterRefreshDefault,
+        WithCatalogRefreshLock = action => RunWithChoiceLockResult(action, CatalogRefreshMutexName, TimeSpan.FromSeconds(10)),
         WithNormalModeLock = action => RunWithChoiceLockResult(action),
     };
 

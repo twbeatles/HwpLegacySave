@@ -49,6 +49,13 @@ internal static class InstallDiagnostics
             }
         }
 
+        /// <summary>
+        /// 배포 폴더(x86 프로파일러가 함께 배치된 환경)에서는 실제 x64 프로파일러 DLL 존재 여부를 따르고,
+        /// 프로파일러가 배치되지 않은 개발용 CLI 출력 폴더에서는 구조 진단이 GUI [빌드 정보 복사]와 일치하도록 true로 본다.
+        /// </summary>
+        private static bool HasX64ProfilerForDiagnostics() =>
+            SaveHookLauncher.HasX64Profiler() || !File.Exists(SaveHookLauncher.DefaultProfilerPath);
+
         private static (JsonObject Output, int Count) ReadInstallations(CancellationToken token, string? settings)
         {
             string? configuredPath = SaveHookSettings.ReadSelectedPathRaw(settings);
@@ -84,7 +91,7 @@ internal static class InstallDiagnostics
                     ["reason"] = known is not null ? "build-hash-match" :
                         distributedMatch ? SaveHookLauncher.CatalogHashMatchReason :
                         SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false,
-                            x64ProfilerAvailable: SaveHookLauncher.HasX64Profiler()).Reason,
+                            x64ProfilerAvailable: HasX64ProfilerForDiagnostics()).Reason,
                     ["error"] = build.Error,
                 });
             }
@@ -199,7 +206,7 @@ internal static class InstallDiagnostics
                 ["reason"] = known is not null ? "build-hash-match" :
                     distributedMatch ? SaveHookLauncher.CatalogHashMatchReason :
                     SaveHookLauncher.EvaluateStructure(build, hash, allowCompatible: false,
-                        x64ProfilerAvailable: SaveHookLauncher.HasX64Profiler()).Reason,
+                        x64ProfilerAvailable: HasX64ProfilerForDiagnostics()).Reason,
                 ["error"] = build.Error,
                 ["catalogEntry"] = catalogEntry,
             };

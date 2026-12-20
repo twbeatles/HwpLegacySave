@@ -31,7 +31,9 @@ internal static class CliTests
                 {
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
-                    RedirectStandardError = true
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8,
                 };
                 if (env is not null)
                 {
@@ -308,6 +310,47 @@ internal static class CliTests
                     !selfTestNotHooked.Output.Contains("profiler-missing") && !Directory.Exists(selfTestWork));
                 var badSelfTestProfiler = await RunCliEnv(settingsEnv, "self-test", "--file", hashed, "--profiler");
                 h.Check("CLI self-test: rejects missing value for --profiler", badSelfTestProfiler.Code == 2);
+
+                // ISSUE-005 회귀: self-test는 --hwp 생략 시 저장된 수동 경로를 우선 사용하고, 누락 시 fail-closed(5)로 실패한다.
+                SaveHookSettings.WriteSelectedPath(selfTestHwp, settingsDir);
+                var selfTestUsesConfigured = await RunCliEnv(settingsEnv, "self-test", "--file", hashed,
+                    "--profiler", dummyProfiler, "--work-dir", selfTestWork);
+                h.Check("CLI self-test: uses saved manual hwp path when --hwp is omitted",
+                    selfTestUsesConfigured.Code == 5 && selfTestUsesConfigured.Output.Contains("\"status\": \"not-hooked\"") &&
+                    selfTestUsesConfigured.Output.Contains("self-test-bin"));
+                string missingConfiguredHwp = Path.Combine(settingsDir, "deleted-dir", "Hwp.exe");
+                SaveHookSettings.WriteSelectedPath(missingConfiguredHwp, settingsDir);
+                var selfTestMissingConfigured = await RunCliEnv(settingsEnv, "self-test", "--file", hashed,
+                    "--profiler", dummyProfiler, "--work-dir", selfTestWork);
+                h.Check("CLI self-test: fails closed when saved manual hwp path is missing",
+                    selfTestMissingConfigured.Code == 5 &&
+                    selfTestMissingConfigured.Output.Contains("\"status\": \"configured-hwp-missing\""));
+
+                // ISSUE-002 회귀: 비유니코드 코드페이지(CP437) 리다이렉션에서도 BOM 없는 유효한 UTF-8 한글 JSON을 출력한다.
+                {
+                    var cp437Start = new ProcessStartInfo("cmd.exe")
+                    {
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        Arguments = $"/d /c \"chcp 437 >nul & \"{dotnet}\" \"{cli}\" status --launcher \"{fakeLauncher}\"\"",
+                    };
+                    cp437Start.Environment["HWPSAVEHOOK_SETTINGS_DIR"] = settingsDir;
+                    using Process cp437Proc = Process.Start(cp437Start)!;
+                    using var ms = new MemoryStream();
+                    Task copyTask = cp437Proc.StandardOutput.BaseStream.CopyToAsync(ms);
+                    using var cp437Deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                    await cp437Proc.WaitForExitAsync(cp437Deadline.Token);
+                    await copyTask;
+                    byte[] rawBytes = ms.ToArray();
+                    bool hasBom = rawBytes.Length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF;
+                    string decoded = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(rawBytes);
+                    var parsed = rawBytes.Length > 0 ? System.Text.Json.Nodes.JsonNode.Parse(decoded) : null;
+                    string? modeNote = parsed?["modeNote"]?.GetValue<string>();
+                    h.Check("CLI encoding: emits BOM-free valid UTF-8 Korean JSON even under CP437 redirection",
+                        cp437Proc.ExitCode == 0 && rawBytes.Length > 0 && !hasBom && modeNote is not null &&
+                        modeNote.Contains("켜짐") && modeNote.Contains("한글") && !modeNote.Contains("??"));
+                }
 
                 SaveHookSettings.WriteSelectedPath(hashed, settingsDir);
                 var isolatedList = await RunCliEnv(settingsEnv, "list");

@@ -150,7 +150,33 @@ public partial class MainWindow
             {
                 return;
             }
-            if (!changed || _busy || _plan is not LaunchPlan current || current.Hooked) return;
+            if (_plan is not LaunchPlan current || current.Hooked) return;
+            bool hasCachedMatch = changed;
+            if (!hasCachedMatch && current.ActualSha256 is string sha)
+            {
+                try
+                {
+                    hasCachedMatch = await Task.Run(() => SignedBuildCatalog.LoadCachedBuilds().Any(entry =>
+                        string.Equals(entry.Sha256, sha, StringComparison.OrdinalIgnoreCase)), token);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or OperationCanceledException)
+                {
+                    return;
+                }
+            }
+            if (!hasCachedMatch) return;
+            if (_busy)
+            {
+                _pendingCatalogReplan = true;
+                return;
+            }
+            await ReplanFromUpdatedCatalogAsync(current.HwpPath);
+        }
+
+        private async Task ReplanFromUpdatedCatalogAsync(string hwpPath)
+        {
+            if (_shutdown.IsCancellationRequested || _busy || _plan is not LaunchPlan current || current.Hooked) return;
+            if (!string.Equals(current.HwpPath, hwpPath, StringComparison.OrdinalIgnoreCase)) return;
             if (await RefreshPlanAsync(current.HwpPath) && _plan is { Hooked: true, DistributedBuild: not null })
             {
                 ActivityStatus.Text = "온라인 검증 목록이 갱신돼 이 한글에도 HWP 저장 고정을 적용할 수 있게 됐습니다.";
@@ -197,7 +223,16 @@ public partial class MainWindow
                     {
                         SelfTestSnapshot snapshot = await Task.Run(() => SaveSelfTest.Prepare(source), token);
                         ActivityStatus.Text = "자가 진단 중입니다. 열린 한글에서 내용을 조금 고쳐 저장(Ctrl+S)한 뒤 한글을 닫아 주세요.";
-                        outcome = await SaveSelfTest.RunAsync(plan, snapshot, AppDomain.CurrentDomain.BaseDirectory, token);
+                        try
+                        {
+                            outcome = await SaveSelfTest.RunAsync(plan, snapshot, AppDomain.CurrentDomain.BaseDirectory, token);
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            if (!_shutdown.IsCancellationRequested)
+                                ActivityStatus.Text = LauncherWindowController.SelfTestCanceledMessage;
+                            return;
+                        }
                     }
                 }
                 catch (HangulAlreadyRunningException)

@@ -80,8 +80,9 @@ public static class SavedFileInspector
     private static SavedFileCheck InspectCompoundFile(string path)
     {
         const int shareViolation = unchecked((int)0x80030020);
+        const int lockViolation = unchecked((int)0x80030021);
         int result = StgOpenStorage(path, IntPtr.Zero, ShareDenyWrite, IntPtr.Zero, 0, out ICompoundStorage? storage);
-        if (result == shareViolation)
+        if (result is shareViolation or lockViolation)
             return Unknown("문서가 열려 있습니다. 한글에서 문서를 닫은 뒤 형식을 다시 확인하세요.");
         if (result < 0 || storage is null)
             return Unknown("복합 문서 컨테이너를 열 수 없습니다.");

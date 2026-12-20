@@ -5,6 +5,7 @@ using System.Security;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using HwpSaveHook.Launcher.Discovery;
 using HwpSaveHook.Launcher.Execution;
 using HwpSaveHook.Launcher.Platform;
@@ -53,17 +54,67 @@ internal static class SelfTestCommand
             return 2;
         }
 
+        using var cts = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, cancelArgs) =>
+        {
+            cancelArgs.Cancel = true;
+            cts.Cancel();
+        };
+        Console.CancelKeyPress += onCancel;
+        LaunchPlan? plan = null;
+        SelfTestSnapshot? snapshot = null;
         try
         {
             string? settings = SettingsCommands.GetSettingsDirectory();
             bool compatible = allowCompatible || SaveHookSettings.ReadCompatibleEnabled(settings);
-            LaunchPlan? plan = HwpInstallations.InspectWithTimeoutAsync<LaunchPlan?>(token =>
+            var resolved = HwpInstallations.InspectWithTimeoutAsync<(LaunchPlan? Plan, string? ErrorStatus, string? ErrorNote)>(token =>
             {
-                string? path = HwpInstallations.FindPreferred(hwp, token, settings, profiler);
+                string? path;
+                if (hwp is not null)
+                {
+                    path = HwpInstallations.FindPreferred(hwp, token, settings, profiler);
+                }
+                else
+                {
+                    var (selected, automatic) = SaveHookSettings.ReadPathPreference(settings);
+                    if (selected is not null)
+                    {
+                        path = HwpInstallations.TryValidateSavedPath(selected, token);
+                        if (path is null)
+                        {
+                            return (null, "configured-hwp-missing",
+                                $"Configured Hwp.exe was not found: {selected}. Pass --hwp PATH or update the configured path.");
+                        }
+                    }
+                    else
+                    {
+                        var found = HwpInstallations.FindAll(token);
+                        if (HwpInstallations.RequiresPathChoice(found, automatic))
+                        {
+                            return (null, "multiple-installations",
+                                "Multiple Hangul installations found and no preferred path is configured. Pass --hwp PATH.");
+                        }
+                        path = HwpInstallations.ChoosePreferred(found, token, settings, profiler);
+                    }
+                }
                 token.ThrowIfCancellationRequested();
-                return path is null ? null : SaveHookLauncher.CreateUserPlan(path, forceRunWithoutHook: false,
-                    allowCompatible: compatible, profilerDllPath: profiler, settingsDirectory: settings);
-            }).GetAwaiter().GetResult();
+                return path is null
+                    ? (null, null, null)
+                    : (SaveHookLauncher.CreateUserPlan(path, forceRunWithoutHook: false,
+                        allowCompatible: compatible, profilerDllPath: profiler, settingsDirectory: settings), null, null);
+            }, cancellationToken: cts.Token).GetAwaiter().GetResult();
+
+            if (resolved.ErrorStatus is not null)
+            {
+                EmitJson(new JsonObject
+                {
+                    ["command"] = "self-test",
+                    ["status"] = resolved.ErrorStatus,
+                    ["error"] = resolved.ErrorNote,
+                }, jsonOut);
+                return 5;
+            }
+            plan = resolved.Plan;
             if (plan is null)
             {
                 EmitJson(new JsonObject
@@ -75,7 +126,6 @@ internal static class SelfTestCommand
 
             // 적용할 수 없는 빌드이거나 한글이 실행 중이면 문서 사본을 만들지 않는다.
             SelfTestOutcome? blocked = SaveSelfTest.CheckCanStart(plan);
-            SelfTestSnapshot? snapshot = null;
             SelfTestOutcome outcome;
             if (blocked is not null)
             {
@@ -87,7 +137,8 @@ internal static class SelfTestCommand
                 Console.Error.WriteLine($"Opened a copy of the document: {snapshot.CopyPath}");
                 Console.Error.WriteLine("Edit it a little, save it (Ctrl+S), then close Hangul. Waiting...");
                 // 자식 Hwp.exe(HncOfficeEngine.dll 등)의 stdout/stderr 출력을 별도 파이프로 격리해 JSON 출력 오염을 막는다.
-                outcome = SaveSelfTest.RunAsync(plan, snapshot, ResolveInstallDirectory(plan.ProfilerPath), isolateConsole: true)
+                outcome = SaveSelfTest.RunAsync(plan, snapshot, ResolveInstallDirectory(plan.ProfilerPath),
+                        cancellationToken: cts.Token, isolateConsole: true)
                     .GetAwaiter().GetResult();
             }
             EmitJson(new JsonObject
@@ -113,6 +164,19 @@ internal static class SelfTestCommand
             }, jsonOut);
             return outcome.ExitCode;
         }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            TryWriteJsonOut(new JsonObject
+            {
+                ["command"] = "self-test",
+                ["status"] = "canceled",
+                ["hwp"] = plan?.HwpPath,
+                ["build"] = plan?.BuildLabel,
+                ["copy"] = snapshot is not null && File.Exists(snapshot.CopyPath) ? snapshot.CopyPath : null,
+                ["note"] = LauncherWindowController.SelfTestCanceledMessage,
+            }, jsonOut);
+            return 5;
+        }
         catch (HangulAlreadyRunningException error)
         {
             TryWriteJsonOut(new JsonObject { ["command"] = "self-test", ["status"] = "already-running", ["error"] = error.Message }, jsonOut);
@@ -123,6 +187,10 @@ internal static class SelfTestCommand
         {
             TryWriteJsonOut(new JsonObject { ["command"] = "self-test", ["status"] = "failed", ["error"] = error.Message }, jsonOut);
             return 5;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
         }
     }
 

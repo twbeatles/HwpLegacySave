@@ -64,8 +64,11 @@
 | 저장 고정 ON/OFF | 스위치 | 없음 | `mode on\|off` |
 | 실험 옵션 | 고급 설정 스위치 | 실행마다 `--allow-compatible` | `compatible on\|off` |
 | 저장 파일 형식 확인 | [저장 파일 형식 확인] | 없음 | `verify FILE` |
-| 바탕화면 아이콘 | [만들기]/[삭제] | 없음 | `shortcut create\|remove` |
+| 바탕화면 아이콘 / 시작 메뉴 항목 | [만들기]/[삭제] | 없음 | `shortcut create\|remove [--start-menu]` |
 | 문서 더블클릭 연동 | 스위치 | 없음 | `associate on\|off` |
+| 빌드별 실험 적용 | [이 빌드에 실험 적용]/[취소] | 없음 | `approve-build`, `revoke-build` |
+| 저장 자가 진단 | [저장 자가 진단…] | 없음 | `self-test` |
+| 온라인 검증 목록 갱신 | 자동 갱신 | 없음 | `builds-refresh` |
 | 전체 상태 | 화면 | 없음 | `status` |
 
 `plan`·`launch`의 옵션은 이전처럼 그 실행에만 적용됩니다(저장된 GUI 설정을 바꾸지 않음). `status`는 저장된 설정과 연동 상태를 JSON으로 보여 주므로 GUI와 같은 상태를 스크립트에서 확인할 수 있습니다. 설정 파일 위치는 `HWPSAVEHOOK_SETTINGS_DIR`(절대 경로)로 바꿀 수 있습니다. 이 변수는 설정 파일만 옮기며, 더블클릭 연동(레지스트리)을 격리하려면 `HWPSAVEHOOK_CLASSES_PREFIX`를 함께 지정해야 합니다. 한쪽만 지정한 `associate`는 거부합니다(자세한 내용은 [BUILD.md](BUILD.md)). 연동·바로가기는 GUI 실행 파일(`HwpSaveHook.exe`)을 가리켜야 하므로 `--launcher PATH`로 지정합니다(기본: CLI 옆의 `HwpSaveHook.exe`). `shortcut remove`는 GUI [삭제]와 같이 그 런처의 `.lnk`만 지웁니다.

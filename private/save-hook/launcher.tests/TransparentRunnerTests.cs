@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using HwpSaveHook.Launcher;
@@ -243,6 +244,58 @@ internal static class TransparentRunnerTests
                 });
             h.Check("transparent run: a failed refresh still asks once",
                 fallback.ExitCode == 0 && prompts == 1);
+        }
+
+        // ISSUE-001 회귀: 동시 다중 --open 시 온라인 목록 갱신을 직렬화하고 캐시 재계획으로 형제 프로세스 오탐 경고를 막는다.
+        {
+            string sha = new string('c', 64);
+            var unknown = UnhookedPlan() with
+            {
+                Reason = "target-not-found", ActualSha256 = sha, DistributedBuild = null,
+            };
+            string refreshMutex = @"Local\HwpSaveHook.Test.CatalogRefresh." + Guid.NewGuid().ToString("N");
+            int prompts = 0, refreshCalls = 0, launched = 0;
+            bool cachePopulated = false;
+            var tasks = Enumerable.Range(0, 3).Select(_ => TransparentRunner.RunAsync([], Path.GetTempPath(),
+                new StubInteraction { NormalMode = (_, _) => { Interlocked.Increment(ref prompts); return NormalModeChoice.OpenNormal; } },
+                Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(unknown, true, false, [])),
+                    launched: () => Interlocked.Increment(ref launched)) with
+                {
+                    WithCatalogRefreshLock = action => TransparentOperations.RunWithChoiceLockResult(action, refreshMutex, TimeSpan.FromSeconds(10)),
+                    TryRefreshCatalog = _ =>
+                    {
+                        Interlocked.Increment(ref refreshCalls);
+                        Thread.Sleep(150);
+                        Volatile.Write(ref cachePopulated, true);
+                        return true;
+                    },
+                    ReplanAfterRefresh = plan => Volatile.Read(ref cachePopulated) ? HookedPlan() : plan,
+                    WaitRejitAsync = (_, _, _, _) => Task.FromResult(RejitStatus.Applied),
+                })).ToArray();
+            TransparentResult[] results = await Task.WhenAll(tasks);
+            h.Check("transparent run: concurrent --open serializes catalog refresh and skips normal-mode dialog for all siblings",
+                results.All(r => r.ExitCode == 0) && prompts == 0 && refreshCalls == 1 && launched == 3);
+        }
+
+        // ISSUE-001 보조 회귀: Store() == false(동일 issued_at)를 반환받더라도 캐시가 갱신됐으면 재계획해 후킹 실행한다.
+        {
+            string sha = new string('a', 64);
+            var unknown = UnhookedPlan() with
+            {
+                Reason = "target-not-found", ActualSha256 = sha, DistributedBuild = null,
+            };
+            int prompts = 0, launched = 0, replanCalls = 0;
+            TransparentResult sibling = await TransparentRunner.RunAsync([], Path.GetTempPath(),
+                new StubInteraction { NormalMode = (_, _) => { prompts++; return NormalModeChoice.OpenNormal; } },
+                Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(unknown, true, false, [])),
+                    launched: () => launched++) with
+                {
+                    TryRefreshCatalog = _ => false,
+                    ReplanAfterRefresh = plan => ++replanCalls >= 2 ? HookedPlan() : plan,
+                    WaitRejitAsync = (_, _, _, _) => Task.FromResult(RejitStatus.Applied),
+                });
+            h.Check("transparent run: replans even when TryRefreshCatalog returns false due to sibling cache write",
+                sibling.ExitCode == 0 && prompts == 0 && launched == 1);
         }
 
         // E-5: 최근 결정이 있으면 확인 창을 다시 띄우지 않고, 답을 기록한다.

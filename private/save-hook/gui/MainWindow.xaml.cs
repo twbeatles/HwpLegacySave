@@ -50,6 +50,8 @@ public partial class MainWindow
         private bool _activatedRefreshInFlight;
         private bool _integrationRefreshInFlight;
         private bool _integrationRefreshQueued;
+        private bool _pendingCatalogReplan;
+        private int _operationGeneration;
 
         public MainWindow() : this(smoke: false) { }
 
@@ -98,13 +100,14 @@ public partial class MainWindow
             // 한컴 업데이트로 한글 빌드가 바뀐 안내는 뒤이은 문구에 덮이지 않게 함께 보여 준다.
             string? buildNotice = _scanBuildNotice;
             UpdateResult? previous = UpdateInstaller.ConsumeResult(installDirectory);
-            if (previous is not null)
+            string? updateNotice = previous is null ? null : LauncherWindowController.FormatUpdateOutcome(previous);
+            if (updateNotice is not null)
             {
-                ActivityStatus.Text = LauncherWindowController.JoinStatus(
-                    LauncherWindowController.FormatUpdateOutcome(previous), buildNotice);
+                ActivityStatus.Text = LauncherWindowController.JoinStatus(updateNotice, buildNotice);
             }
-            // 후킹한 한글이 HWPX로 바꿔 저장한 기록이 있으면 업데이트 결과보다 먼저 알린다.
-            bool alerted = await ShowConversionAlertsAsync(buildNotice);
+            // 후킹한 한글이 HWPX로 바꿔 저장한 기록이 있으면 업데이트 결과·빌드 변경 안내와 함께 알린다.
+            string startupCarry = LauncherWindowController.JoinStatus(updateNotice, buildNotice);
+            bool alerted = await ShowConversionAlertsAsync(string.IsNullOrEmpty(startupCarry) ? null : startupCarry);
             // 직전 업데이트 결과를 보여 준 경우에도 새 버전 확인은 한다. 버튼만 바꾸고 결과 문구는 덮지 않는다.
             await CheckForUpdate(userInitiated: false, keepStatus: previous is not null || alerted || buildNotice is not null);
             await RefreshBuildCatalogAsync(_shutdown.Token);
@@ -163,6 +166,7 @@ public partial class MainWindow
         {
             if (_busy) return;
             _busy = true;
+            _operationGeneration++;
             UpdateButtons();
             try { await action(); }
             catch (HangulAlreadyRunningException error)
@@ -183,6 +187,16 @@ public partial class MainWindow
             {
                 _busy = false;
                 UpdateButtons();
+                if (_pendingCatalogReplan && !_shutdown.IsCancellationRequested && _plan is LaunchPlan pendingPlan && !pendingPlan.Hooked)
+                {
+                    _pendingCatalogReplan = false;
+                    string pendingPath = pendingPlan.HwpPath;
+                    _ = Dispatcher.BeginInvoke(new Action(async () =>
+                    {
+                        try { await ReplanFromUpdatedCatalogAsync(pendingPath); }
+                        catch { /* 백그라운드 카탈로그 재평가 실패는 현재 화면 상태를 유지한다. */ }
+                    }));
+                }
             }
         }
 

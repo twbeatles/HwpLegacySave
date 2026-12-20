@@ -1,427 +1,431 @@
 # HwpLegacySave 프로젝트 기능 구현 및 런타임 안정성 감사 보고서
 
-- **작성일**: 2026-12-18
-- **감사 기준 커밋**: `main` @ `663d253` (`v1.7.6`, `private/save-hook/Directory.Build.props` Version `1.7.6`, `git pull --ff-only` 최신화 확인)
-- **감사 범위**: 저장소 전체 — 네이티브 CLR 프로파일러(`profiler/`), 공용 코어(`core/`), WPF GUI 런처(`gui/`), CLI(`launcher/`), 형식 검사 유틸리티(`tools/inspect_format.py`), 테스트 스위트(`launcher.tests/`), 빌드·CI/CD 워크플로(`Build-Local.ps1`, `.github/workflows/*`), 서명 배포 메타데이터(`updates/*`), 공식 문서(`README.md`, `docs/*`)
-- **작업 범위 제약**: 1차 감사 시점에는 제품 코드 무변경으로 분석 보고서를 작성했고, 이후 후속 요청에 따라 본 보고서의 지적 사항과 개선안을 일괄 반영·검증함.
-- **조치 상태 (2026-12-18, `v1.7.7` 반영 완료)**: 지적 6건(ISSUE-001~006), 확인된 기능 공백 4건(GUI `[빌드 정보 복사]` `Unreadable` 오류 안내·`BuildReport` `error` 필드, `MainWindow` `Activated` 비동기화 및 `RefreshIntegrationStatus` 중복 병합, 일괄 변환 취소 `cleanupWarning` 보존, 온라인 검증 빌드 자가 진단 제보 문구 구분) 및 §6 문서 불일치 4건을 모두 수정하고 회귀·동시성·CLI 테스트 13건을 추가했다. `Build-Local.ps1` 재실행 결과 **565/565 통과, 0 실패, 4 스킵**(미설치 한글 2018·2022·2024-711 3건 및 비한글 `.hwp` 기본 앱 1건), 경고 0개·오류 0개, x86/x64 프로파일러 프로브 PASS, GUI `--smoke` PASS.
-- **직전 감사 이력 참고**: 2026-12-13(`v1.7.4`) 감사에서 지적된 6건(`RevokeBuild` 결정 캐시 잔존, 64비트 프로파일러 모듈 일치 판정, `verified-builds.json` `FileShare.Delete` 누락, 일괄 변환 `CleanupWarning`·진행 순번, 진단 `x64ProfilerAvailable`·자동 선택 우선순위, CLI `builds-*` 종료 코드 및 `self-test` 잠금 폴더)은 모두 `v1.7.5`~`v1.7.6` 코드 및 `AuditHardeningTests.cs`에 반영·수정 완료되었음을 소스·테스트 실행으로 확인했다. 본 보고서는 `v1.7.6`(`663d253`) 시점의 코드와 문서를 처음부터 다시 전수 감사한 결과다.
+- **감사 일자**: 2026-12-19
+- **감사 기준 커밋**: `main` @ `a0cc740` (`v1.7.7`, `private/save-hook/Directory.Build.props` `<Version>1.7.7</Version>`)
+- **조치 완료 버전**: `v1.7.8` (2026-12-20) — 아래 `ISSUE-001`~`ISSUE-006`, 확인된 기능 공백 1~4, 문서 불일치 4건을 모두 수정하고 회귀 테스트 10건을 추가해 `Build-Local.ps1` **578/578 PASS, 0 FAIL, 4 SKIP** 통과를 확인함.
+
+> [!NOTE]
+> **v1.7.8 조치 결과 요약**
+> - **P1 결함 수정**: `ISSUE-001`(`TransparentRunner` 카탈로그 갱신 직렬화 및 캐시 재계획, `MainWindow.Builds.cs` 지연 재계획), `ISSUE-002`(`launcher/Program.cs` UTF-8 BOM 없음 고정), `ISSUE-003`(`RepairFileAssociation`/`NeedsAssociationRepair` 임시 폴더 및 `OtherDefaultApp` 차단)
+> - **P2 정합화**: `ISSUE-004`(`MainWindow.Scan.cs` 드롭다운 전환 실패 시 `SyncSelectionToPlan` 복원), `ISSUE-005` + 기능 공백 1(`SelfTestCommand.cs` 수동 경로 연동·`Ctrl+C` JSON 출력, GUI 자가 진단 취소 안내), 기능 공백 3(시작 안내 병합 및 `_operationGeneration` 세대 카운터)
+> - **P3 개선·문서화**: `ISSUE-006`(`WindowsIntegration.cs` `classesPrefix` 전달 통일), 기능 공백 2(`InstallDiagnostics.cs` 64비트 진단 일관성), 기능 공백 4(`SavedFileInspector.cs` `STG_E_LOCKVIOLATION`, `tools/inspect_format.py` UTF-8 및 손상 컨테이너 분류), 문서 불일치 4건(`docs/BUILD.md`, `docs/UX-REVIEW.md`, `docs/superpowers/specs/*.md`) 동기화
+> - 아래 본문은 `v1.7.7` 감사 당시의 원본 기록으로 보존한다.
+
+- **감사 범위**: 저장소 전체 — 네이티브 CLR 프로파일러(`private/save-hook/profiler/`), 공용 코어(`private/save-hook/core/`), WPF GUI 런처(`private/save-hook/gui/`), CLI(`private/save-hook/launcher/`), 자체 테스트 스위트(`private/save-hook/launcher.tests/`), 형식 검사 스크립트(`tools/inspect_format.py`), 로컬 빌드 스크립트(`Build-Local.ps1`), GitHub Actions 워크플로(`.github/workflows/*.yml`), 서명 매니페스트·카탈로그(`updates/*`), 프로젝트 문서(`README.md`, `AGENTS.md`, `THIRD-PARTY-NOTICES.md`, `docs/**`)
+- **작업 원칙 준수**: 본 감사는 분석 전용 작업으로 **제품 코드·설정·운영 데이터를 일절 수정하지 않고** 루트 `PROJECT_AUDIT.md`만 갱신하였다. 과거 감사(`v1.7.4`·`v1.7.6` 기준)에서 지적되어 `v1.7.5`~`v1.7.7`(`0b4b2b6`)에서 이미 조치된 사항은 현행 소스와 테스트로 해결 여부를 교차 확인한 뒤 제외하고, **`v1.7.7`(`a0cc740`) 시점에 실제로 남아 있는 문제만** 보고한다.
 
 ---
 
 ## 1. Executive Summary
 
 ### 전체 상태 및 위험도
-- **전반적 완성도**: **양호 (전반적 위험도: Low–Medium)**
-- 핵심 기능인 **HWP 저장 형식 유지(CLR Startup Profiler + ReJIT)**, **서명된 자동 업데이트·롤백 트랜잭션(ECDSA P-256 + SHA-256 + 저널 기반 복구 + 단일 핸들 ZIP 추출)**, **HWPX→HWP 격리 워커 내보내기(원본·기존 출력 보존 + 게시 게이트)**, **파일 연결 백업/복원(HKCU `assoc-backup.txt`, `REG_EXPAND_SZ` 보존)**, **원자적 설정·온라인 카탈로그 동시 읽기/교체(`FileShare.Delete` + `IsSettingReplacementInProgress`)**는 방어적 설계와 fail-safe 원칙으로 견고하게 구현되어 있다.
-- 기존 자동화 검증도 모두 통과한다:
-  - 자체 테스트 스위트(`hwp-save-hook-tests`, CLI 포함): **552/552 PASS, 0 FAIL, 4 SKIP** (exit 0)
-  - 배포 GUI 스모크(`private/save-hook/dist/win-x64/HwpSaveHook.exe --smoke`): **PASS** (exit 0)
-  - x86 / x64 네이티브 프로파일러 프로브(`InstantiateProbe.exe`): **모두 PASS** (exit 0)
-  - 온라인 검증 목록 서명 검증(`hwp-save-hook builds-verify --catalog updates/verified-builds.json`): **PASS** (exit 0, 만료 `2027-06-14`)
+- **전반적 상태**: **안정적·성숙 단계 (전체 위험도: Low–Medium)**
+- 핵심 기능인 **CLR Startup Profiler + ReJIT 기반 HWP 저장 형식 고정**, **서명 기반 자동 업데이트 및 저널·백업·스모크 기반 자동 롤백(`UpdateTransaction`)**, **격리 STA 워커 기반 HWPX → HWP 오토메이션 변환(`HwpxExport`)**, **사용자별(HKCU) 문서 연결 래핑 및 백업 복원(`WindowsIntegration`)**, **삭제 공유(`FileShare.Delete`)·뮤텍스 기반 원자적 설정/카탈로그 관리(`SaveHookSettings`, `SignedBuildCatalog`)**는 다층 방어(fail-safe) 원칙에 따라 견고하게 구현되어 있다.
+- 현행 `v1.7.7` 소스에서 `Build-Local.ps1` 전체 파이프라인(MSVC x86/x64 프로파일러 컴파일, `InstantiateProbe` x86/x64 검증, `.NET Framework 4.8` GUI 게시 및 `--smoke`, `.NET 10` CLI 빌드, 자체 테스트 스위트 **568/568 통과, 0 실패, 4 스킵**)이 경고·오류 0건으로 통과함을 확인했다.
 
-### 실제 존재하는 주요 문제 (총 6건: Medium 3건, Low 3건)
-- **Critical / High 결함 없음.**
-- **Medium 3건 (모두 Confirmed)**:
-  1. **[ISSUE-001]** 읽기 전용(`ReadOnly`) 속성이 붙은 `.hwp` 원본으로 **저장 자가 진단**을 실행하면 `SaveSelfTest.Prepare`가 사본에 복사된 `ReadOnly` 속성 때문에 `SetLastWriteTimeUtc`에서 `UnauthorizedAccessException`으로 즉시 실패하고, 생성된 작업 폴더·ReadOnly 사본이 고아로 남아 14일 보관 정리(`Prune`)에서도 **영구적으로 삭제되지 않음**.
-  2. **[ISSUE-002]** **시작 메뉴 바로가기**(`WindowsIntegration.GetStartMenuShortcutPath`)가 Windows 10/11 표준 앱 폴더(`SpecialFolder.Programs`, `%APPDATA%\Microsoft\Windows\Start Menu\Programs`)가 아닌 `Start Menu` 루트(`SpecialFolder.StartMenu`)에 `.lnk`를 생성해 시작 메뉴 "모든 앱" 목록에 표시되지 않고 Windows 검색 색인에서도 누락될 수 있음.
-  3. **[ISSUE-003]** CLI `list`·`plan`·`launch`·`inspect`·`self-test`의 자동 선택(`HwpInstallations.FindPreferred` / `ChoosePreferred`)이 `HWPSAVEHOOK_SETTINGS_DIR` 격리 설정을 전달받지 않고 실제 사용자 폴더(`%LOCALAPPDATA%\HwpSaveHook\verified-builds.json`)를 읽어, 격리 환경에서 **같은 `list` JSON 응답 내부의 `selected`와 `distributedCatalog`/`reason`이 서로 모순**되거나 오선택이 발생함.
-- **Low 3건 (모두 Confirmed)**:
-  4. **[ISSUE-004]** 한글의 "백업 파일 만들기(`.bak`)" 옵션 등으로 자가 진단 작업 폴더에 `save-self-test.bak`이 생성되면, 자가 진단 통과 직후 `Discard`가 실패하고 14일 후 `Prune`에서도 영구적으로 정리되지 않아 사용자 문서 사본이 디스크에 계속 잔류함.
-  5. **[ISSUE-005]** 다중 레코드 설정 파일(`approved-builds.txt`, `seen-builds.txt`)에 프로세스 간 락 없는 Read-Modify-Write 경합(Lost Update)이 존재하며, 60초 일반 모드 결정 캐시(`ShouldReuseNormalModeDecision`) 및 10분 카탈로그 갱신 쿨다운(`ShouldSkipCatalogRefresh`)이 음수 경과 시간(시계 역행·미래 타임스탬프)을 검사하지 않아 무기한 고정될 수 있음.
-  6. **[ISSUE-006]** CLI `self-test` 실행 시 자식 `Hwp.exe`(`HncOfficeEngine.dll`)의 콘솔 출력(`Unable to open file.`)이 CLI stdout JSON 앞에 혼입되어 기계 파싱(`ConvertFrom-Json` 등)이 실패함(2026-12-17 한글 2024 실기 재현 확인).
+### 실제 존재하는 주요 문제 요약
+- **Critical / High 심각도 결함은 발견되지 않았다.**
+- 확인된 실제 결함은 **총 6건(Medium 3건, Low 3건 — 모두 Confirmed)**이다:
+  1. **[ISSUE-001] (Medium / P1, Confirmed)** — 탐색기에서 여러 문서를 동시에 열 때(`--open` 다중 실행) 온라인 검증 목록 즉석 갱신(E-4)이 잠금 바깥에서 실행되고 `if (changed)`에만 재계획을 의존하여, 첫 프로세스를 제외한 형제 프로세스들이 갱신 중이거나 방금 갱신된 온라인 검증 빌드(예: 한글 2020 `11.0.0.9172`)를 미지원으로 오판하고 불필요한 일반 모드 확인 대화상자를 띄운다.
+  2. **[ISSUE-002] (Medium / P1, Confirmed)** — CLI(`hwp-save-hook`)가 `UnsafeRelaxedJsonEscaping`으로 원문 한글을 JSON에 출력하면서 `Console.OutputEncoding`을 UTF-8로 고정하지 않아, 파일·파이프 리다이렉션 시 한국어 Windows(`CP949`)에서는 비표준(비UTF-8) 바이트가 출력되어 표준 JSON 파서가 실패하고, 영문 Windows·CI(`CP437`/`CP1252`)에서는 한글 제품명·안내·경로가 `'?'`(`"?? 2020"`)로 비가역 손상된다.
+  3. **[ISSUE-003] (Medium / P1, Confirmed)** — 창 시작·활성화 및 `--open`마다 자동 실행되는 파일 연결 복구(`WindowsIntegration.RepairFileAssociation`)가 임시 폴더(`%TEMP%`, ZIP 미리보기 등) 실행 여부와 비한글 `.hwp` 기본 앱(`OtherDefaultApp`) 상태를 확인하지 않아, 풀린 한글 ProgId가 있을 때 `%TEMP%` 런처 경로로 사용자 파일 연결을 무확인 덮어쓰거나 비한글 기본 앱 정책을 우회해 부분 래핑 및 상충 안내를 발생시킨다.
+  4. **[ISSUE-004] (Low / P2, Confirmed)** — 다중 설치본 환경의 GUI 드롭다운(`InstallationChoices`)에서 다른 경로 선택 중 시간 초과·I/O 오류가 나면 숨겨진 `HwpPath.Text`와 기존 `_plan.HwpPath`가 어긋나, 기존 유효 설치본이 선택되어 있음에도 `[한글 열기]` 버튼이 화면상 안내(`PathHint` 미노출) 없이 비활성화된다.
+  5. **[ISSUE-005] (Low / P2, Confirmed)** — GUI 대응 CLI 명령인 `self-test`(및 `inspect`)가 `--hwp` 생략 시 사용자 설정 폴더의 한글 경로 선호(`hwp-path-preference.txt`)를 읽지 않고 `FindPreferred` 자동 탐지로 직행하여, 사용자가 지정한 한글과 다른 설치본을 자가 진단하거나 누락된 수동 지정 경로의 fail-closed 차단을 우회한다.
+  6. **[ISSUE-006] (Low / P3, Confirmed)** — 테스트·자동화용 레지스트리 격리(`HWPSAVEHOOK_CLASSES_PREFIX`) 사용 시 `IsHangulProgId`·`FindHangulProgIds`·`GetFileAssociationStatus`에 격리 접두사가 전달되지 않아, 비한글 기본 앱 환경에서 `status`(`"disabled"`)와 `associate on`(종료 코드 5 실패)의 판정이 어긋난다.
 
 ### 데이터 손상 가능성
 - **낮음(Low).**
-  - 설치된 `Hwp.exe`·한컴 모듈·시스템 파일은 읽기 전용으로만 접근하며 수정하지 않는다.
-  - HWPX→HWP 내보내기는 격리 STA 워커에서 임시 파일에 기록·HWP 5 구조 검증·`publish-gate` 획득 후 `File.Move`로 게시하며, 기존 출력 파일 덮어쓰기를 금지한다.
-  - 설정 파일은 임시 파일 후 원자적 교체(`WriteSettingAtomic`)를, 자동 업데이트는 백업·저널·`MoveFileEx(WRITE_THROUGH)`·스모크 검증·자동 롤백(`UpdateTransaction`)을 거친다.
-  - 다만 **[ISSUE-001]**·**[ISSUE-004]**는 사용자 문서의 사본(`save-self-test.hwp`)이 14일 보관 정책을 넘어 `%LOCALAPPDATA%\HwpSaveHook\self-test\`에 영구 잔류하는 개인정보·디스크 관리 문제를 유발할 수 있다.
+  - 설치된 `Hwp.exe`·한컴 DLL·시스템 파일은 읽기 전용으로만 열며 디스크 바이너리나 디지털 서명을 변경하지 않는다.
+  - 사용자 원본 문서는 저장 자가 진단 시 별도 GUID 작업 폴더의 사본(`save-self-test.hwp`)에서만 열리고, HWPX → HWP 내보내기는 원본 읽기 전용 검사 → 임시 파일 HWP 5 구조 검증 → `publish-gate` 원자적 획득 후 `File.Move`(덮어쓰기 금지) 순서를 엄격히 지킨다.
+  - 설정 파일은 임시 파일 기록 후 `File.Replace`/`File.Move` 원자적 교체(`WriteSettingAtomic`)를 수행하며, 자동 업데이트는 백업·저널·`MoveFileEx(WRITE_THROUGH)`·설치 후 `--smoke` 검증·실패 시 역순 롤백을 보장한다.
+  - 다만 **[ISSUE-002]**로 인해 CLI 파이프라인 소비자가 한글 메타데이터·경로를 손실(`??`)할 수 있고, **[ISSUE-003]**의 특정 조건(연동 켜짐 + 한컴 업데이트 등으로 래핑 해제 + `%TEMP%`에서 런처 실행)에서는 탐색기 한글 문서 연결이 삭제될 임시 경로를 가리켜 수동 재연동 전까지 더블클릭 열기가 실패할 수 있다(문서 파일 자체의 손상은 없음).
 
 ---
 
 ## 2. Project Understanding
 
-### 목적
-교육기관용·공공기관용 한컴오피스 한글(2018·2020·2022·2024 등 .NET Framework 기반 `Hwp.exe`)에서 `.hwp` 문서 저장 시 강제로 `.hwpx`로 전환하는 분기(`ConvertToHwpxPath`)를, 설치 파일이나 디지털 서명을 변경하지 않고 런처가 실행하는 `Hwp.exe` 자식 프로세스에 CLR Startup Profiler를 연결해 ReJIT(`ldc.i4.0; ret`)으로 `false`를 반환하게 함으로써 `.hwp` 저장 형식을 유지한다. 보조 기능으로 HWPX→HWP COM 오토메이션 변환, 저장 파일 형식 후보 판정, 저장 자가 진단, 바탕화면·시작 메뉴·문서 더블클릭 연동, 서명된 자동 업데이트 및 온라인 검증 빌드 목록을 제공한다.
+### 프로젝트 목적
+일부 교육기관용·공공기관용 한컴오피스 한글 빌드에서 사용자가 `.hwp` 형식으로 저장(`Ctrl+S` 또는 `다른 이름으로 저장`에서 HWP 선택)해도 내부 에디션 분기(`ConvertToHwpxPath`)가 경로와 형식을 `.hwpx`로 강제 전환하는 동작을 해결한다. 설치된 실행 파일을 패치하지 않고, 런처가 기동하는 자식 `Hwp.exe` 프로세스에 한해 CLR v4 Startup Profiler(`HwpSaveHookProfiler.dll`)를 로드하여 대상 메서드를 `ldc.i4.0; ret`(`false` 반환, 일반판 한글의 비전환 분기와 동일)으로 ReJIT 컴파일함으로써 기존 HWP 저장 형식을 유지한다.
 
-### 프로젝트 구조
+### 아키텍처 및 모듈 구조
 
-| 구성 요소 | 경로 | 대상 런타임 | 역할 |
+| 계층 / 모듈 | 주요 파일 | 타깃 런타임 | 핵심 책임 |
 |---|---|---|---|
-| 공용 코어 | `private/save-hook/core/` (18 `.cs`) | `net10.0-windows;net48` | `Inspection`(PE/ECMA-335 IL 분석·파일 형식 판정·파일 식별·제보 조립), `Discovery`(설치본 탐색·실행 중 한글 감시), `Execution`(실행 계획·투명 실행·창 컨트롤러·COM 내보내기·ReJIT 로그·자가 진단), `Platform`(원자적 설정·Windows 바로가기/파일 연결), `Update`(ECDSA 서명 검증·매니페스트·트랜잭션·온라인 검증 목록) |
-| WPF GUI 런처 | `private/save-hook/gui/` (10 `.cs` + XAML) | `net48` (x64, 단일 관리 EXE) | `HwpSaveHook.exe`. `core/**/*.cs`를 직접 링크 컴파일해 별도 Core DLL 없이 중단된 업데이트 복구 도우미까지 단독 기동. 일반 창, `--open`, `--export-worker`, `--apply-update`, `--recover-update`, `--smoke` 엔트리포인트 제공 |
-| CLI | `private/save-hook/launcher/` (8 `.cs`) | `net10.0-windows` | `hwp-save-hook`. 개발·자동화·릴리스 서명용(`plan`, `launch`, `inspect`, `list`, `export-hwp`, `status`, `mode`, `compatible`, `verify`, `shortcut`, `associate`, `approve-build`, `revoke-build`, `self-test`, `builds-*`, `update-*`, `--export-worker`) |
-| 네이티브 프로파일러 | `private/save-hook/profiler/` | MSVC C++17 (x86 / x64 DLL, `/MT`) | `ICorProfilerCallback4` 구현. `Hwp.exe` 프로세스명·모듈 경로·MVID·시그니처·토큰 재검증 후 워커 스레드에서 `RequestReJIT` 호출, `ShowHwpxConvertedMessage` 카나리아 JIT 감시 |
-| 테스트 스위트 | `private/save-hook/launcher.tests/` (21 `.cs`) | `net10.0-windows` | 외부 테스트 프레임워크 없는 자체 콘솔 테스트(`TestHarness`, 18개 테스트 스위트) |
-| 유틸리티·CI/CD | `tools/inspect_format.py`, `Build-Local.ps1`, `.github/workflows/*` | Python 3 / PowerShell / GitHub Actions | 오프라인 형식 검사, 로컬 전체 빌드·프로브·스모크·테스트, CI(`ci.yml`), 태그 릴리스·서명(`release.yml`), 매니페스트 갱신(`renew-manifest.yml`), 온라인 카탈로그 서명 게시(`publish-builds.yml`) |
+| **네이티브 프로파일러** (`private/save-hook/profiler/`) | `HwpSaveHookProfiler.cpp`, `Target.h`, `HwpSaveHookProfiler.def`, `build.ps1`, `tools/InstantiateProbe.cpp` | MSVC C++17 (`x86` 기본, `x64` 실험 대비, `/MT` 정적 CRT) | `ICorProfilerCallback4` 구현. 프로세스명(`Hwp.exe`), 주 모듈 경로, ECMA-335 메타데이터(`MVID`, 타입·메서드 이름, 시그니처 바이트), `VERIFIED_TARGETS` 또는 `compatible` 환경변수(`TOKEN`·`MVID`) 대조 후 워커 스레드에서 `RequestReJIT` 호출 및 `ShowHwpxConvertedMessage` 카나리아 JIT 감시 |
+| **공용 코어** (`private/save-hook/core/`) | `Inspection/*`(4), `Discovery/*`(2), `Execution/*`(6), `Platform/*`(2), `Update/*`(4) — 총 18개 `.cs` | `net10.0-windows;net48` (멀티타깃) | PE/ECMA-335 메타데이터·IL 지문·추가 변환 경로 정적 분석, CFB(HWP 5)/ZIP(HWPX) 구조 판정, 레지스트리·디스크·프로세스 기반 한글 탐지, 실행 계획 및 투명 실행 오케스트레이션, STA 워커 COM 내보내기, 자가 진단, HKCU 파일 연결·바로가기, ECDSA P-256 업데이트·온라인 카탈로그 검증 및 파일 교체 트랜잭션 |
+| **WPF GUI 런처** (`private/save-hook/gui/`) | `App.xaml(.cs)`, `MainWindow*.cs`(6), `MainWindow.xaml`, `InstallationChoiceWindow.cs`, `TransparentProgress.cs` | `net48` (`WinExe`, `x64`, `core/**/*.cs` 소스 직접 포함) | 배포 단일 관리 실행 파일(`HwpSaveHook.exe`). 대화형 설정·실행 창과 `--open`(바로가기/더블클릭 투명 래퍼), `--export-worker`, `--apply-update`, `--recover-update`, `--smoke` 모드 제공 |
+| **CLI 도구** (`private/save-hook/launcher/`) | `Program.cs`, `LauncherCli.cs`, `InstallDiagnostics.cs`, `ExportCommand.cs`, `SelfTestCommand.cs`, `SettingsCommands.cs`, `BuildCatalogCommands.cs`, `UpdateCommands.cs` | `net10.0-windows` | 개발 진단(`plan`, `launch`, `inspect`, `list`), GUI 설정/도구 대응(`status`, `mode`, `compatible`, `verify`, `shortcut`, `associate`, `approve-build`, `revoke-build`, `self-test`, `export-hwp`), 릴리스·카탈로그 서명 및 검증(`update-*`, `builds-*`) |
+| **자체 테스트** (`private/save-hook/launcher.tests/`) | `Program.cs`, `TestHarness.cs`, `Fixtures.cs` 외 18개 `*Tests.cs` | `net10.0-windows` | 외부 테스트 프레임워크 의존성 없는 오프라인 단위·통합·동시성·합성 PE·CLI 프로세스 테스트 스위트 |
+| **보조 도구·배포 파이프라인** | `tools/inspect_format.py`, `Build-Local.ps1`, `.github/workflows/{ci,release,publish-builds,renew-manifest}.yml`, `updates/*` | Python 3, Windows PowerShell 5.1 / PowerShell 7 | 오프라인 파일 형식 검사, 로컬 통합 빌드·검증, CI 테스트, 태그 릴리스 서명·게시, 온라인 검증 빌드 카탈로그 서명·만료 자동 갱신 |
 
-### 핵심 사용자 실행 흐름 (End-to-End)
+### 핵심 사용자 실행 흐름 추적
 
-1. **GUI 한글 실행 (`MainWindow` → `SaveHookLauncher` → `HwpSaveHookProfiler.dll`)**
-   - 입력/초기화: `App.App_Startup` → `UpdateInstaller.CanRelaunch` 확인(미완료 저널 시 `LaunchRecoveryHelper` 실행) → `MainWindow` 생성(`RefreshMode`, `RefreshIntegrationStatus`) → `Window_Loaded`에서 백그라운드 정리(`CleanupAfterStart`, `CleanupAbandonedExports`, `PruneTempFiles`), `Scan()` 실행, 이전 업데이트 결과·변환 감지 경고 표시, 비동기 업데이트 확인(`CheckForUpdate`) 및 온라인 카탈로그 갱신(`RefreshBuildCatalogAsync`).
-   - 검증/계획: `SaveHookSettings.ReadPathPreference` → `HwpInstallations.FindAll`/`ChoosePreferred` → `SaveHookLauncher.CreateUserPlan` (`TryReadImage` 단일 읽기 → SHA-256 해시 → 내장 `HwpBuildCatalog.Verified` / 서명 온라인 목록 `SignedBuildCatalog.LoadCachedBuilds` / ECMA-335 PE·IL 지문·추가 변환 경로 검사).
-   - 실행/관찰: `[한글 열기]` 클릭 → `LauncherWindowController.EvaluateLaunchPrecheck`(외부 설정·경로·바이너리 변경 재검사) → `UpdateTransaction.UseRuntimeFiles`(설치 폴더 공유 읽기 잠금 `FileShare.Read` + 미완료 복구 차단) → `SaveHookLauncher.Launch`(`Local\HwpSaveHook.Launch` 뮤텍스 + `IsHangulRunningInSession` 차단 + CLR 환경변수 주입) → 자식 `Hwp.exe` 기동 → `HwpSaveHookProfiler.dll` 로드·재검증·`RequestReJIT` → `RejitLog.WaitAsync`(6초) → `ObserveCompilation` / `WaitForConversionAsync` 지속 감시.
+1. **GUI 대화형 실행 (`MainWindow` → `SaveHookLauncher.Launch` → `HwpSaveHookProfiler.dll`)**
+   - **입력·검증**: `App_Startup`이 설치 폴더의 미완료 업데이트 저널(`UpdateInstaller.CanRelaunch`)을 먼저 확인하고(필요 시 `LaunchRecoveryHelper` 분기), `MainWindow`가 사용자 설정(`save-mode.txt`, `compatible-mode.txt`, `approved-builds.txt`, `hwp-path-preference.txt`)과 서명된 카탈로그 캐시(`verified-builds.json`)를 읽는다.
+   - **핵심 로직**: `ScanCore`가 수동 지정 경로 검증 또는 전체 탐색(`HwpInstallations.FindAll` → `ChoosePreferred`) 후 `SaveHookLauncher.CreateUserPlan`을 호출한다. `TryReadImage`(512MB 상한 단일 읽기) → SHA-256 계산 → 내장 `HwpBuildCatalog.Verified` 일치 시 `TargetMode.Verified`, 미일치 시 `HwpBuildInspector.InspectResolved`로 PE/CLR 헤더·MVID·대상 메서드 시그니처·IL 호출 순서(`MatchesSemantics`)·우회 호출자(`FindOtherCallers`)·apphost 여부를 분석해 온라인 카탈로그(`catalog-hash-match`) 또는 실험 승인(`compatible-signature`) 여부를 결정한다.
+   - **상태 변경·실행·오류 처리**: `[한글 열기]` 클릭 시 `EvaluateLaunchPrecheck`로 외부 설정·경로·파일 변경을 재확인하고, `UpdateTransaction.UseRuntimeFiles`(`.hwpsavehook-update.lock` 공유 읽기 잠금) 및 `Local\HwpSaveHook.Launch` 뮤텍스 안에서 세션 내 실행 중 한글(`IsHangulRunningInSession`)이 없을 때만 자식 `Hwp.exe`에 `COR_*` 및 `HWP_SAVEHOOK_*` 환경변수를 주입해 기동한다. 이후 `RejitLog.WaitAsync`(6초)로 `request-accepted` 이상을 확인하고 백그라운드 `ObserveCompilation`으로 `compiled` 및 `conversion-observed`를 한글 종료 시까지 추적한다.
 
-2. **투명 실행 (`--open`: 바탕화면/시작 메뉴 바로가기 및 탐색기 문서 더블클릭)**
-   - `App_Startup` → `SaveHookSettings.ParseOpenArgs` → `TransparentProgress`(2초 지연 진행 창) + `TransparentRunner.RunAsync`.
-   - `RepairAssociation`(연동 자동 복구) → `ResolveLaunchAsync`(15초 타임아웃; 다중 설치본 미선택 시 `Local\HwpSaveHook.InstallChoice` 뮤텍스로 선택 창 1회 표시) → `ObserveBuild`(빌드 변경 추적) → 미지원 빌드 시 E-4 즉석 온라인 카탈로그 갱신(4초 제한, 10분 쿨다운) → 필요 시 `WithNormalModeLock` + `normal-mode-decision.txt`(60초 재사용, 취소 미공유) 확인 창 → `ReadSettledStateAsync`(10초 내 시작 중인 한글 최대 8초 대기) → `UpdateTransaction.UseRuntimeFiles` + `SaveHookLauncher.LaunchTransparent` (`HangulStartingException` 시 최대 2회 재시도) → `WaitRejitAsync`(12초) 및 기존 창 전달(`IsForwarded`) 판정·임시 로그 삭제.
+2. **투명 실행 (`HwpSaveHook.exe --open [문서...]`)**
+   - **입력·검증**: 바탕화면·시작 메뉴 바로가기 또는 탐색기 파일 연결(`"%1"`)로부터 진입한다. 2초 지연 진행 창(`TransparentProgress`)을 준비하고 `RepairFileAssociation`을 시도한 뒤 15초 제한(`ResolveTimeout`) 안에 경로와 실행 계획을 결정한다(다중 설치본 미선택 시 `Local\HwpSaveHook.InstallChoice` 뮤텍스로 선택 창 직렬화).
+   - **핵심 로직·상태 변경**: `ObserveBuild`로 빌드 변경을 기록하고, 미지원 빌드면 E-4 온라인 카탈로그 즉석 갱신(4초 제한, 10분 쿨다운)을 시도한 뒤 여전히 후킹 불가면 `normal-mode-decision.txt`(60초 캐시, 취소 미공유) 및 확인 창으로 사용자 결정을 받는다. 이후 막 시작된 한글이 있으면 최대 8초(`WaitForSettledState`) 대기 후 `LaunchTransparent`로 기동하며(`HangulStartingException` 시 최대 2회 재시도), 새 프로세스가 기존 창으로 문서를 전달하고 종료한 경우(`IsForwarded`) 임시 로그를 즉시 삭제한다.
 
-3. **HWPX→HWP 변환 (`MainWindow.Documents` / `ExportCommand` → `HwpxExport`)**
-   - 단일/일괄 출력 경로 제안(`SuggestExportPath` / `SuggestBatchExportPaths`, 기존 파일 덮어쓰기 금지) → `%LOCALAPPDATA%\HwpSaveHook\exports\<job>` 생성 + `lease` 잠금 → 자기 자신을 `--export-worker` STA 프로세스로 기동(전체 2분 제한, 워커 내부 2.1분 워치독) → 워커가 `ValidatePaths` → `StartSingleInstance` → COM `HWPFrame.HwpObject` / `.2` 동적 호출(`Open` → `GetTextFile("HWP", "")` → `Clear(1)` → `Quit()`) → Base64 디코딩 → 임시 파일에 HWP 5 구조 재검증(`SavedFileInspector.Inspect`) → `publish-gate` 원자적 획득 후 `File.Move` 게시 → `response.tmp` → `response` 원자적 기록.
+3. **HWPX → HWP 변환 (`HwpxExport.ExportAsync` / `RunWorker`)**
+   - **입력·검증**: 기존 파일을 덮어쓰지 않는 출력 경로(`SuggestExportPath`)를 확정하고 `%LOCALAPPDATA%\HwpSaveHook\exports\<guid>` 작업 폴더와 `lease` 잠금을 생성한 뒤 자기 자신을 `--export-worker` STA 자식 프로세스로 실행한다.
+   - **핵심 로직·파일 게시·복구**: 워커는 경로·리파스 포인트·`SavedFileInspector.Inspect`(HWPX 여부) 검증 후 `StartSingleInstance` 안에서 `HWPFrame.HwpObject`(폴백 `.2`) COM 서버로 `Open("HWPX", "lock:false")` → `GetTextFile("HWP", "")` → `Clear(1)` → `Quit()` + `FinalReleaseComObject`를 수행한다. 반환된 Base64를 스트리밍 디코딩하고 임시 출력 파일(`.hwp-export-<guid>.tmp`)의 HWP 5 구조를 검증한 뒤 `publish-gate` 파일을 `FileMode.CreateNew`로 선점한 쪽만 최종 경로로 `File.Move`한다. 전체 2분 타임아웃(워커 내부 2.1분 강제 종료 워치독) 또는 사용자 취소 시 부모가 먼저 `publish-gate`를 선점해 지연된 워커의 사후 게시를 차단한다.
 
-4. **저장 자가 진단 (`MainWindow.Builds` / `SelfTestCommand` → `SaveSelfTest`)**
-   - `SaveSelfTest.CheckCanStart`(후킹 불가·한글 실행 중이면 사본 생성 전 차단) → `SaveSelfTest.Prepare`(원본 HWP 5 구조 확인, 14일 경과 폴더 `Prune`, `<guid>\save-self-test.hwp` 복사 및 수정 시각 `-1분` 조정) → `SaveSelfTest.RunAsync`(`Launch` + `WaitForConversionAsync`) → 한글 종료 후 `Evaluate`(변환 감지·새 `.hwpx` 생성·파일 변경 여부·HWP 5 구조·ReJIT `compiled` 여부 판정) → 통과 시 로그 및 사본 폴더 `Discard` 시도.
+4. **저장 자가 진단 (`SaveSelfTest`)**
+   - 후킹 가능 빌드이고 한글이 미실행 중인지 사전 확인(`CheckCanStart`)한 뒤 원본 HWP 5 문서를 `%LOCALAPPDATA%\HwpSaveHook\self-test\<guid>\save-self-test.hwp`로 복사하고 `ReadOnly` 속성을 해제한 뒤 수정 시각을 1분 과거로 조정한다(`Prepare`). 한글 종료(또는 `conversion-observed` 즉시 감지) 후 변환 감지 로그, 신규 `.hwpx` 생성 여부, 파일 수정 여부, HWP 5 구조, ReJIT `compiled` 도달 여부를 종합해 `Evaluate`로 판정하며 통과 시 사본 폴더(`save-self-test.bak`, `~$save-self-test.hwp` 포함)와 로그를 정리한다.
 
-5. **자동 업데이트 및 복구 (`MainWindow.Update` / `App.ApplyUpdate` → `UpdateInstaller` / `UpdateTransaction`)**
-   - `UpdateInstaller.Check`(HTTPS 매 홉 검증, 일시 오류 1회 재시도, ECDSA P-256 서명·만료·버전 비교) → `ValidateUpdatePreflight`(파일명·쓰기 권한·타 런처 프로세스 차단) → `Stage`(HTTPS ZIP 다운로드 + SHA-256·크기 검증) → `LaunchHelper`(현재 EXE 복사 후 `--apply-update` 실행, 부모 종료) → `Apply`(부모 PID+시작 시각 종료 대기 + 설치 폴더 배타 잠금 + 설치 EXE 해시 재확인 + 타 런처 재확인 + 매니페스트·ZIP 단일 핸들 재검증·추출 + 버전·`--smoke` 검증) → `UpdateTransaction.Replace`(백업 → 저널 → `MoveFileEx` 교체 → 설치본 `--smoke` → 커밋 표식 → 정리; 실패 시 `Recover` 롤백).
+5. **서명 업데이트 및 중단 복구 (`UpdateInstaller` / `UpdateTransaction`)**
+   - HTTPS 매 홉 스킴 강제(`AllowAutoRedirect = false` + `ResolveHttpsRedirect`) 및 일시 오류 1회 재시도로 매니페스트(`latest.json`, 30초 제한)와 배포 ZIP(2분 제한)을 내려받고 ECDSA P-256 서명·만료·버전·크기·SHA-256을 검증한다. 임시 폴더로 복사된 도우미(`--apply-update`)가 부모 종료 대기 → `.hwpsavehook-update.lock` 배타 잠금 → 타 런처·한글 미실행 확인 → 동일 `FileStream` 핸들에서 해시 재검증 및 ZIP 추출(경로 탈출·크기·필수 파일 검사) → 추출본 `--smoke` → 기존 파일 `backup` 복사 및 `journal` 기록 → `MoveFileEx(WRITE_THROUGH)` 교체(`HwpSaveHook.exe` 마지막) → 설치본 `--smoke` → `committed` 기록 순으로 커밋한다. 중단 시 다음 실행에서 `--recover-update` 도우미가 `journal` 역순(분리 배포 호환을 위해 EXE·Core DLL 후순위)으로 자동 롤백한다.
 
-### 저장 방식 및 외부 의존성
-- **로컬 상태 파일**: `%LOCALAPPDATA%\HwpSaveHook\` 아래 평문/JSON 설정(`save-mode.txt`, `compatible-mode.txt`, `hwp-path-preference.txt`, `hwp-path-detected.txt`, `approved-builds.txt`, `seen-builds.txt`, `conversion-alert-ack.txt`, `catalog-refresh-attempt.txt`, `normal-mode-decision.txt`, `assoc-backup.txt`, `verified-builds.json`) 및 하위 작업 폴더(`logs/`, `exports/`, `updates/`, `self-test/`).
-- **레지스트리**: 현재 사용자 `HKCU\Software\Classes\<ProgId>\shell\open\command` 및 필요 시 `HKCU\Software\Classes\.hwp`만 변경(관리자 권한 불필요).
-- **외부 의존성**: 런타임 외부 NuGet 패키지 없음(`.NET Framework 4.8` 기본 어셈블리 + Win32/COM P/Invoke). 네트워크 대상은 GitHub HTTPS(`raw.githubusercontent.com`, `github.com`)만 사용. 프로파일러는 `profiler/inc/` 벤더링 CLR 헤더와 MSVC CRT 정적 링크(`/MT`) 사용. `private/release-keys/`는 `.gitignore`로 정상 제외되며 추적 파일 없음(`git ls-files` 확인).
+### 데이터 저장 방식 및 외부 의존성
+- **로컬 파일 저장소(DB 미사용)**: `%LOCALAPPDATA%\HwpSaveHook\` 아래 단일/소형 텍스트·JSON 설정 파일(`save-mode.txt`, `compatible-mode.txt`, `hwp-path-preference.txt`, `hwp-path-detected.txt`, `approved-builds.txt`, `seen-builds.txt`, `conversion-alert-ack.txt`, `catalog-refresh-attempt.txt`, `normal-mode-decision.txt`, `assoc-backup.txt`, `verified-builds.json`)과 하위 작업 디렉터리(`logs/`, `exports/`, `updates/`, `self-test/`), 그리고 설치 폴더 내 트랜잭션 디렉터리(`.hwpsavehook-update/`, `.hwpsavehook-update.lock`)를 사용한다.
+- **레지스트리 및 바로가기**: 관리자 권한 없이 현재 사용자 범위(`HKCU\Software\Classes\<ProgId>\shell\open\command`, 필요 시 `HKCU\Software\Classes\.hwp`, 바탕화면 및 `%APPDATA%\Microsoft\Windows\Start Menu\Programs` `.lnk`)만 사용한다.
+- **외부 의존성**: 런타임 서드파티 NuGet 패키지가 전혀 없다(`.NET Framework 4.8` / `.NET 10` 기본 BCL + Win32 `kernel32.dll`·`ole32.dll`·`shell32.dll` P/Invoke 및 ShellLink/HWPFrame COM). 네이티브 프로파일러는 `private/save-hook/profiler/inc/`에 벤더링된 MIT 라이선스 `dotnet/runtime v8.0.11` CLR 헤더만 사용한다. 네트워크 통신은 GitHub HTTPS(`raw.githubusercontent.com`, `github.com`) GET 요청에만 한정된다.
 
 ---
 
 ## 3. Audit Coverage & Limitations
 
-### 분석 도구 및 방법
-- **CodeGraph MCP 우선 활용**: 저장소 루트 `.codegraph/codegraph.db`(최종 갱신 `2026-12-17 10:36`, `663d253` 기준 최신) 인덱스를 확인하고 `codegraph_explore`로 엔트리포인트, 핵심 클래스, caller/callee 호출 경로, 공유 상태, 영향 범위를 매핑함.
-- **전수 소스·문서 교차 열람**: 네이티브 프로파일러(`HwpSaveHookProfiler.cpp`, `Target.h`, `HwpSaveHookProfiler.def`, `build.ps1`, `tools/*`), 코어 전체 18개 `.cs`, GUI 전체 10개 `.cs` 및 `MainWindow.xaml`, CLI 전체 8개 `.cs`, `tools/inspect_format.py`, `Build-Local.ps1`, GitHub Actions 워크플로 4개, `updates/*`, 공식 문서(`README.md`, `docs/*`) 및 주요 테스트 스위트를 직접 열람하여 CodeGraph 결과를 교차 검증함.
-- **오탐 검증(반증 실험)**: 의심된 후보 중 `.NET 10` CLI 불법 경로 문자 입력 크래시 가능성과 `.NET Framework 4.8` `HttpWebRequest`의 HTTP 308 리다이렉트 처리 동작은 실제 실행 테스트로 반증 확인하여 오탐을 제외함(실제로 `.NET 10` `Path.GetFullPath`는 `|`/`:`에 예외를 던지지 않았고, `net48` `HttpWebRequest(AllowAutoRedirect=false)`는 HTTP 308을 `WebException` 없이 정상 `HttpWebResponse(308)`로 반환함).
+### 확인한 모듈 및 분석 도구
+- **문서·설정 확인**: `AGENTS.md`, `README.md`, `THIRD-PARTY-NOTICES.md`, `Build-Local.ps1`, `.gitignore`, `private/save-hook/Directory.Build.props`, `HwpSaveHook.slnx`, 4개 `.csproj`, `.github/workflows/*.yml` 4개, `updates/*` 4개, `docs/**` 7개 문서를 전수 확인했다. (`CLAUDE.md`, `GEMINI.md`는 저장소에 존재하지 않음을 확인함.)
+- **CodeGraph MCP 우선 활용 및 전수 직접 열람 교차 검증**: 루트 `.codegraph/codegraph.db`(HEAD `a0cc740` 기준 최신 상태)에서 `codegraph_explore`로 엔트리포인트, 핵심 심볼, caller/callee 및 변경 영향 범위를 조회하고, 프로파일러 C++ 3개 파일·빌드 스크립트 2개·공용 코어 18개 `.cs`·GUI 10개 `.cs`/`.xaml`·CLI 8개 `.cs`·`tools/inspect_format.py` **전체를 라인 단위로 직접 열람**해 교차 검증했다.
+- **반증 실험을 통한 오탐 제거**:
+  1. *Windows 11 ARM64에서의 `AnyCPU` `.NET Framework` 대상 판정 오탐 검증*: Windows 11 ARM64에 `FrameworkArm64`가 존재하므로 `HwpBuildInspector.Is64BitManaged`가 `AnyCpu` 어셈블리에 `x64` 프로파일러를 연결할 때 아키텍처 불일치가 날 수 있다는 가설을 세우고 본 감사 환경(Windows 11 ARM64)에서 `csc.exe /platform:anycpu`로 테스트 EXE를 컴파일해 실측한 결과, `.NET Framework 4.8.1`은 `PE32` `AnyCPU` 이미지를 `X64`(64비트 에뮬레이션) 프로세스로 기동하며 `x64` 프로파일러가 정상 로드됨을 확인하여 결함에서 제외했다.
+  2. *`.NET Framework 4.8` `Path.GetFileName`의 `\\?\` 장경로 예외 가설 검증*: `HangulProcesses.LookupModule`의 `Path.GetFileName(entry.ExePath)`에 `\\?\` 접두사가 들어올 때 `net48`에서 `ArgumentException`이 발생할 수 있다는 가설을 `net48` 런타임에서 직접 호출해 정상 반환(`HwpSaveHookProfiler.dll`)됨을 확인하고 제외했다.
+  3. *PowerShell 7(`pwsh`) `ConvertFrom-Json` 자동 날짜 변환과 워크플로 만료 계산 검증*: `publish-builds.yml`·`renew-manifest.yml`에서 `ConvertFrom-Json`이 ISO-8601 문자열을 `[DateTime]`으로 자동 변환하더라도 GitHub Actions UTC 러너에서 `[DateTimeOffset]::Parse(..., InvariantCulture, AssumeUniversal)`로 정확히 UTC 만료 시각이 복원됨을 확인하고 제외했다.
 
-### 수행한 테스트 및 실증 검증 (제품 코드·운영 데이터 무변경)
+### 수행한 테스트 및 실증 검증 결과
 
-| 검증 항목 | 실행 명령 / 대상 | 결과 |
+| 검증 항목 | 실행 명령 / 방법 | 결과 |
 |---|---|---|
-| 저장소 최신화 확인 | `git pull --ff-only`, `git status` | `Already up to date.` (`663d253`), 워킹 트리 clean |
-| 전체 자동 테스트(CLI 포함) | `dotnet.exe run --project private/save-hook/launcher.tests/HwpSaveHook.Launcher.Tests.csproj -c Release -- --cli dotnet.exe hwp-save-hook.dll` | **552/552 PASS, 0 FAIL, 4 SKIP** (exit 0, 48초) |
-| 배포 GUI 스모크 | `private/save-hook/dist/win-x64/HwpSaveHook.exe --smoke` | **PASS** (exit 0) |
-| x86 프로파일러 프로브 | `InstantiateProbe.exe dist/win-x64/profiler/HwpSaveHookProfiler.dll` | **PASS** (exit 0, `ICorProfilerCallback1..4` QI + `CANCEL_ACTIVATION`) |
-| x64 프로파일러 프로브 | `x64/InstantiateProbe.exe dist/win-x64/profiler/x64/HwpSaveHookProfiler.dll` | **PASS** (exit 0) |
-| 온라인 카탈로그 서명 검증 | `dotnet.exe hwp-save-hook.dll builds-verify --catalog updates/verified-builds.json` | **PASS** (exit 0, 1건 유효, 만료 `2027-06-14`) |
-| ISSUE-001 실증 재현 | 임시 폴더에 HWP 5 CFB 생성 + `ReadOnly` 설정 후 `SaveSelfTest.Prepare` 및 30일 경과 `Prune` 호출 | **재현 확인**: `UnauthorizedAccessException` 실패, 고아 2항목 잔존, `Prune(30d)` `deleted=0` |
-| ISSUE-002 경로 실측 | `[Environment]::GetFolderPath('StartMenu')` vs `'Programs'` | `StartMenu`가 `...\Start Menu` 루트 반환 확인 |
-| ISSUE-004 실증 재현 | 임시 폴더에서 `SaveSelfTest.Prepare` 후 `save-self-test.bak` 추가 → `Discard`·30일 경과 `Prune` 호출 | **재현 확인**: `Discard=False`, `Prune(30d)` `deleted=0`, `copyExists=True` |
+| 전체 로컬 빌드·프로브·스모크·자동 테스트 | `powershell.exe -NoProfile -File .\Build-Local.ps1` (Windows 11 ARM64 호스트, MSVC `14.44.35207`, `.NET SDK 10.0.404`) | **성공 (exit 0)** — 경고 0, 오류 0, x86/x64 `InstantiateProbe` PASS, `HwpSaveHook.exe --smoke` PASS, 테스트 **568/568 PASS, 0 FAIL, 4 SKIP** |
+| `.NET Framework 4.8` 서명 검증 호환성 | `net48` 어셈블리에서 `UpdateManifestVerifier.Verify`(`updates/latest.json` `v1.7.7`) 및 `SignedBuildCatalog.Verify`(`updates/verified-builds.json`) 직접 실행 | **성공** — `v1.7.7` 매니페스트 및 온라인 카탈로그 1건(`11.0.0.9172`) 정상 검증 |
+| `[ISSUE-001]` 동시 카탈로그 갱신 경합 실증 | 격리 임시 폴더에서 `SignedBuildCatalog.Store` 동시 시나리오 및 `WriteCatalogRefreshAttempt` 선기록 후 `ShouldSkipCatalogRefresh` 판정 실측 | **재현 확인** — 첫 호출만 `True`, 두 번째 호출은 `False` 반환 및 5ms 후 `ShouldSkipCatalogRefresh == True` 확인 |
+| `[ISSUE-002]` CLI 코드페이지 인코딩 손상 실증 | `chcp 949` 및 `chcp 437` 환경에서 `hwp-save-hook builds-verify --catalog updates\verified-builds.json > out.json` 실행 후 바이트 검사 | **재현 확인** — `CP949` 출력은 UTF-8 디코딩 실패(`0xC7` invalid byte), `CP437` 출력은 `"product": "?? 2020"` 손상 확인 |
+| `[ISSUE-005]` CLI `self-test`/`inspect` 경로 설정 무시 실증 | 격리 `HWPSAVEHOOK_SETTINGS_DIR`에 `WriteSelectedPath`로 수동 경로 저장 후 `--hwp` 없이 `inspect` 및 `self-test` 실행 | **재현 확인** — 저장된 수동 경로를 무시하고 시스템의 `Office 2022\HOffice120\bin\hwp.exe`를 선택함 |
+| `[ISSUE-006]` 격리 레지스트리 `status` 판정 확인 | `HWPSAVEHOOK_CLASSES_PREFIX` 유무별 `status` 및 `WindowsIntegration` 코드 경로 대조 | **확인 완료** |
+| 작업 트리 무변경 확인 | `git status --short` | 제품 코드·설정·운영 데이터 변경 없음 (`PROJECT_AUDIT.md` 단일 파일만 갱신) |
 
-- 스킵된 테스트 4건: `CLI associate: isolated on/off (this PC maps .hwp to a non-Hangul app)` 1건, 본 PC에 미설치된 한글 2022(`12.0.0.4645`)·한글 2024(`13.0.0.711`)·한글 2018(`10.0.0.14945`) 실설치본 대조 3건. (본 PC에 설치된 한글 2024 `13.0.0.4288` 실설치본 정적 검사는 실행되어 통과함.)
+- 자동 테스트 중 스킵된 4건은 본 PC에 설치되지 않은 한글 빌드(`2024 13.0.0.711`, `2024 13.0.0.4288` 2건, `2018 10.0.0.14945`) 실물 대조 항목이며, 본 PC에 실제 설치된 **한글 2022 `12.0.0.4645`** 실물 정적 검사 및 격리 `CLI associate` 테스트는 모두 실행되어 통과했다.
 
-### 미확인 영역 (제약사항)
-- 실제 한글 편집기 창을 띄워 수행하는 대화형 E2E 저장(`Ctrl+S`, `Alt+V`), 탐색기 다중 문서 더블클릭, COM 오토메이션 파일 접근 승인 대화상자(본 PC는 `HWPFrame.HwpObject` COM 미등록).
-- 한글 2020 교육기관용(`11.0.0.9172`, 온라인 등록) 실설치본 및 실제 64비트 관리/.NET apphost `Hwp.exe` 바이너리에서의 프로파일러 로드·ReJIT.
-- GitHub Actions 러너에서의 `ci.yml` / `release.yml` / `publish-builds.yml` / `renew-manifest.yml` 실제 워크플로 실행.
-- ARM64 Windows 에뮬레이션 및 권한 제한(`Program Files`)·관리자/비관리자 혼용 환경 실측.
-- `Build-Local.ps1` 전체 재빌드는 `dist/win-x64` 산출물을 재생성하므로 제품 무변경 원칙에 따라 실행하지 않고, 현행 빌드 산출물과 최신 소스를 대조 검증함.
+### 미확인 영역 및 한계
+- 실제 한글 GUI 편집기 창을 띄워 사람이 조작하는 대화형 저장(`Ctrl+S`, `Alt+V`), 탐색기 다중 선택 Enter 실기 실행, COM 오토메이션 파일 접근 승인 팝업 응답은 비대화형 감사 제약 및 운영 환경 보호 원칙에 따라 수행하지 않았다.
+- 본 PC에 설치되지 않은 한글 2018(`10.0.0.14945`), 한글 2020(`11.0.0.9172`), 한글 2024(`13.0.0.711`, `13.0.0.4288`) 및 2026년 출시 최신 한컴오피스 바이너리의 실기 ReJIT 동작은 코드·합성 PE 테스트·기존 실기 기록으로만 교차 확인했다.
+- GitHub Actions 원격 러너에서의 Secret(`HWPSAVEHOOK_UPDATE_PRIVATE_KEY`) 기반 실제 서명·릴리스 푸시는 로컬 `update-sign`/`update-verify`/`builds-sign`/`builds-verify` 테스트와 워크플로 YAML 정적 검토로 대체했다.
 
 ---
 
 ## 4. Findings
 
-### [ISSUE-001] 읽기 전용(`.hwp` ReadOnly) 원본 문서로 저장 자가 진단 시 실패하고 고아 사본이 영구 삭제되지 않음
-
+### [ISSUE-001] 다중 문서 동시 열기(`--open`) 시 온라인 검증 목록 즉석 갱신(E-4) 경합으로 형제 프로세스가 갱신된 빌드를 미지원으로 오판함
 - **위치**:
-  - `private/save-hook/core/Execution/SaveSelfTest.cs:105-123` (`SaveSelfTest.Prepare`)
-  - `private/save-hook/core/Execution/SaveSelfTest.cs:251-267` (`SaveSelfTest.Discard`)
-  - `private/save-hook/core/Execution/SaveSelfTest.cs:273-330` (`SaveSelfTest.Prune`, `DeleteDiagnosticFiles`)
-- **심각도 및 우선순위**: **Medium / 수정 우선순위 1위**
+  - `private/save-hook/core/Execution/TransparentRunner.cs:119-128` (`TransparentRunner.RunAsync`)
+  - `private/save-hook/core/Execution/TransparentRunner.cs:444-472` (`TransparentOperations.TryRefreshCatalogDefault`)
+  - `private/save-hook/core/Update/SignedBuildCatalog.cs:156-165` (`SignedBuildCatalog.Store`)
+  - (동일 패턴 GUI 경로) `private/save-hook/gui/MainWindow.Builds.cs:139-158` (`MainWindow.RefreshBuildCatalogAsync`)
+- **심각도 및 우선순위**: **Medium / P1**
 - **신뢰도**: **Confirmed**
 - **문제 및 발생 조건**:
-  1. 기관·학교 환경에서 공문 서식·보존 원본·공유 폴더 파일 등 `FileAttributes.ReadOnly` 속성이 설정된 `.hwp` 문서를 GUI **[저장 자가 진단…]** 또는 CLI `self-test --file`의 원본으로 선택한다.
-  2. `SaveSelfTest.Prepare` (`SaveSelfTest.cs:119`)는 `File.Copy(sourceHwp, copy, overwrite: false)`로 사본을 만든다. Windows의 `File.Copy`는 원본의 `FileAttributes.ReadOnly` 속성을 사본 파일에도 그대로 복사한다.
-  3. 바로 다음 줄(`:121`)의 `File.SetLastWriteTimeUtc(copy, DateTime.UtcNow.AddMinutes(-1))`가 읽기 전용 속성이 붙은 사본의 타임스탬프를 쓰려다 **`UnauthorizedAccessException`**을 던지며 즉시 실패한다.
-  4. `:116-122`에 실패 시 정리(`try/catch`)가 없어 방금 생성한 `<guid>` 폴더와 `ReadOnly` 속성의 `save-self-test.hwp` 사본이 `%LOCALAPPDATA%\HwpSaveHook\self-test\` 아래에 고아로 남는다.
-  5. 14일 보관 기간이 지난 뒤 `SaveSelfTest.Prune` (`:273-307`)가 실행되어도 `DeleteDiagnosticFiles` (`:328`)의 `File.Delete(file)`가 `ReadOnly` 속성을 해제하지 않아 `UnauthorizedAccessException`으로 실패하고 `:302`에서 삼켜지므로, 해당 사본 폴더는 **영구적으로 정리되지 않는다**.
+  - 온라인 검증 목록(`updates/verified-builds.json`)으로 지원되는 한글 빌드(예: 현재 등록된 한글 2020 교육기관용 `11.0.0.9172`, 또는 향후 무배포 추가되는 신규 한컴 업데이트 빌드) 환경에서 로컬 `verified-builds.json` 캐시가 아직 없거나 이전 목록인 상태로 사용자가 탐색기에서 문서 2개 이상을 선택해 동시에 열 때(`HwpSaveHook.exe --open` 다중 프로세스 동시 기동) 발생한다.
+  - `TransparentRunner.RunAsync`는 잠금 없이 `ops.TryRefreshCatalog`를 호출하고 반환값 `changed == true`일 때만 `ops.ReplanAfterRefresh`를 호출한다(`TransparentRunner.cs:122-127`). 이때 동시 실행된 형제 프로세스들 사이에서 다음 두 경합 중 하나가 **항상** 발생한다:
+    1. **쿨다운 타임스탬프 선기록 경합**: 첫 프로세스가 네트워크 다운로드 시작 전에 `SaveHookSettings.WriteCatalogRefreshAttempt(now)`(`TransparentRunner.cs:460`)를 먼저 기록하므로, 수 ms 뒤 진입한 나머지 프로세스들은 첫 프로세스의 다운로드·캐시 저장이 끝나기도 전에 `ShouldSkipCatalogRefresh`가 `true`가 되어 `changed = false`를 받고 즉시 빠져나간다.
+    2. **`SignedBuildCatalog.Store` 중복 저장 `false` 반환 경합**: 두 프로세스가 동시에 `ShouldSkipCatalogRefresh`를 통과해 각각 다운로드하더라도, 먼저 완료한 프로세스가 `Store`로 캐시를 기록(`true`)하면 직후 완료한 프로세스는 `incoming.IssuedAt <= cached.IssuedAt`(`SignedBuildCatalog.cs:162`) 조건 때문에 `Store`에서 `false`를 반환받아 `changed = false`가 된다.
+  - GUI의 `MainWindow.RefreshBuildCatalogAsync`(`MainWindow.Builds.cs:153`)도 `if (!changed || _busy || ...) return;`으로 구현되어 있어, `Window_Loaded`의 초기 `Scan()` 직후 다른 프로세스(`--open` 또는 CLI `builds-refresh`)가 먼저 같은 `issued_at`의 카탈로그를 저장했거나 갱신 완료 시점에 사용자가 다른 버튼 작업 중(`_busy == true`)이면 화면의 미지원 계획을 갱신하지 못한다.
 - **실제 영향**:
-  - 읽기 전용 `.hwp` 원본을 선택한 사용자는 "사본을 만들어 원본을 건드리지 않는다"는 안내(`README.md:52`, `MainWindow.Builds.cs:171`)와 달리 이유를 알기 어려운 접근 거부 오류로 자가 진단을 시작하지 못한다.
-  - 실패할 때마다 사용자 문서의 사본 파일이 `%LOCALAPPDATA%\HwpSaveHook\self-test\`에 영구 잔류하여 14일 자동 정리 정책(`SaveSelfTest.Retention`)이 무력화된다.
+  - 탐색기에서 여러 문서를 한꺼번에 열 때 첫 프로세스만 `catalog-hash-match`로 조용히 후킹 실행되고, 나머지 프로세스는 이미 온라인 검증 목록에 등록된 정상 빌드임에도 `ShouldAskNormalMode`에 진입하여 `"선택한 한글에는 지금 HWP 저장 고정을 적용할 수 없습니다... [예] 이 빌드에 실험 적용 / [아니요] 고정 없이 열기"` 경고 창을 띄운다.
+  - 사용자가 당황해 `[아니요] 고정 없이 열기`를 누르면 `normal-mode-decision.txt`에 `open-normal`이 60초간 기록되고 해당 실행이 고정 없이 열리며, `[예]`를 누르면 불필요하게 `approved-builds.txt` 실험 승인 목록이 오염된다.
 - **코드·테스트 근거**:
-  - `SaveSelfTest.cs:118-121`: `File.Copy(sourceHwp, copy, overwrite: false);` 직후 `File.SetAttributes(copy, FileAttributes.Normal)` 없이 `File.SetLastWriteTimeUtc(copy, ...)` 호출.
-  - `SaveSelfTest.cs:326-330`: `DeleteDiagnosticFiles`가 `File.Delete(file)` 전에 `ReadOnly` 비트를 제거하지 않음.
-  - **재현 결과**: 배포 어셈블리(`HwpSaveHook.exe`)의 `SaveSelfTest.Prepare`에 유효한 HWP 5 CFB 읽기 전용 파일을 전달한 결과 `System.UnauthorizedAccessException` 발생, 작업 폴더에 `<guid>` 디렉터리 및 `ReadOnly, Archive` 사본 파일 2항목이 고아로 잔존, 30일 경과 시점으로 `SaveSelfTest.Prune` 호출 시 `deleted=0, remainingItems=2` 확인.
-  - `UpdateResilienceTests.cs`: `RunSelfTestTests`에는 일반 쓰기 가능 파일 케이스만 존재하며 `ReadOnly` 원본 테스트는 누락.
+  - `TransparentRunner.cs:122-127`: `bool changed = await Task.Run(() => ops.TryRefreshCatalog(...)); if (changed) { plan = await Task.Run(() => ops.ReplanAfterRefresh(beforeRefresh)); }`
+  - `TransparentRunner.cs:456-464`: 잠금 없이 `ShouldSkipCatalogRefresh` 검사 직후 `WriteCatalogRefreshAttempt(now)` 기록 후 `SignedBuildCatalog.Refresh` 호출.
+  - 격리 환경 실증에서 동일 `updates/verified-builds.json`에 대한 연속 `SignedBuildCatalog.Store` 호출이 `Process1=True | Process2=False`를 반환하고, `WriteCatalogRefreshAttempt(now)` 직후 5ms 시점의 `ShouldSkipCatalogRefresh`가 `True`를 반환함을 확인했다. 기존 `TransparentRunnerTests.cs:210-246`은 단일 인스턴스 모의 호출만 검증하여 다중 프로세스 경합을 포착하지 못했다.
 - **반증 검토 및 보호 장치**:
-  - GUI `MainWindow.xaml.cs:165`와 CLI `SelfTestCommand.cs:116` 모두 `UnauthorizedAccessException`을 catch하므로 프로세스 크래시는 발생하지 않는다.
-  - 일반(비-ReadOnly) `.hwp` 문서에서는 발생하지 않는다.
-  - 하지만 원본 문서가 읽기 전용인 경우를 사전 차단하거나 복구하는 보호 장치는 코드 어디에도 없다.
-- **호출 관계 및 영향 범위**: `MainWindow.Builds.cs:SelfTest_Click` 및 `SelfTestCommand.cs:Run` → `SaveSelfTest.Prepare` / `Discard` / `Prune`.
+  - 아래쪽 `WithNormalModeLock`(`TransparentRunner.cs:136`)이 확인 대화상자 자체는 직렬화하지만, 그 안에서 읽는 캐시는 `normal-mode-decision.txt`뿐이고 `verified-builds.json`이나 `ReplanAfterRefresh`는 다시 확인하지 않는다. 따라서 프로세스 1이 확인 창 없이 곧바로 실행(`ShouldAskNormalMode == false`)해 `normal-mode-decision.txt`를 남기지 않으므로, 프로세스 2가 `WithNormalModeLock`에 진입할 때 확인 창을 막아 주는 보호 장치가 작동하지 않는다.
+- **호출 관계 및 영향 범위**:
+  - `App.RunTransparentAsync` → `TransparentRunner.RunAsync` → `TransparentOperations.TryRefreshCatalogDefault` → `SignedBuildCatalog.Refresh` → `SignedBuildCatalog.Store`.
+  - `MainWindow.Window_Loaded` → `MainWindow.RefreshBuildCatalogAsync` → `SignedBuildCatalog.Refresh`.
 - **권장 수정 방향**:
-  1. `SaveSelfTest.Prepare`에서 `File.Copy` 직후 `File.SetAttributes(copy, FileAttributes.Normal)`(또는 `ReadOnly` 비트 제거)을 호출해 사본을 항상 편집·타임스탬프 변경·삭제 가능한 상태로 만들고, `Prepare` 도중 예외 발생 시 생성한 `folder`를 정리(`catch`에서 `ReadOnly` 해제 후 삭제)한 뒤 재throw한다.
-  2. `DeleteDiagnosticFiles`에서도 `File.Delete(file)` 직전에 `ReadOnly` 속성이 있으면 해제해 과거 실패로 남았거나 외부에서 읽기 전용이 된 진단 사본도 `Discard`/`Prune`에서 정상 정리되게 한다.
+  1. `TransparentRunner.RunAsync`의 E-4 블록을 `WithNormalModeLock`(또는 별도 `Local\HwpSaveHook.CatalogRefresh` 뮤텍스) 안에서 직렬화하고, 잠금 획득 직후 먼저 `ops.ReplanAfterRefresh(plan)`(로컬 캐시 재조회)를 실행해 선행 프로세스가 이미 캐시를 채웠다면 네트워크 호출 없이 즉시 `Hooked = true` 계획으로 전환한다.
+  2. `TryRefreshCatalog`가 `false`를 반환하더라도 초기 계획 생성 이후 `verified-builds.json` 캐시가 새로 생겼거나 `IssuedAt`이 달라졌다면 `ReplanAfterRefresh`를 수행한다.
+  3. `MainWindow.RefreshBuildCatalogAsync`에서도 `changed` 값만 보지 않고 현재 `_plan`이 미후킹 상태이면서 `SignedBuildCatalog.LoadCachedBuilds()`에 현재 `_plan.ActualSha256`이 존재하면 계획을 재계산하도록 보강한다(`_busy`일 때는 `_planInputFingerprint` 무효화 또는 작업 종료 후 갱신).
 - **회귀 테스트**:
-  - 입력: `FileAttributes.ReadOnly`가 설정된 유효 HWP 5 `.hwp` 파일로 `SaveSelfTest.Prepare(source, workRoot)` 호출 → 기대 결과: 예외 없이 사본 생성, 사본에 `ReadOnly` 속성 없음, 원본의 `ReadOnly` 속성은 보존, `Discard(snapshot)`이 `true`를 반환하고 작업 폴더가 완전 삭제됨.
-  - 입력: `ReadOnly` 속성이 붙은 15일 경과 진단 사본에 `SaveSelfTest.Prune` 호출 → 기대 결과: `deleted == 1`이고 작업 폴더 삭제됨.
+  - 입력 조건: 미등록 호환 빌드 `Hwp.exe`(온라인 카탈로그에 등록된 SHA-256)와 빈 캐시 상태에서 2개 이상의 `TransparentRunner.RunAsync` 작업을 동시에 실행하되, 첫 작업의 `TryRefreshCatalog`가 200ms 지연 후 캐시를 기록하고 두 번째 작업은 쿨다운 또는 `Store() == false`를 만나도록 구성.
+  - 기대 결과: 모든 동시 `RunAsync` 호출이 `ConfirmNormalMode` 대화상자를 **0회** 호출하고 전부 `catalog-hash-match`(`Hooked == true`) 계획으로 실행됨.
 
 ---
 
-### [ISSUE-002] 시작 메뉴 바로가기가 표준 `Programs` 하위 폴더가 아닌 `Start Menu` 루트에 생성됨
-
+### [ISSUE-002] CLI(`hwp-save-hook`) 표준 출력 UTF-8 미설정으로 리다이렉션·파이프 JSON이 비UTF-8로 출력되거나 비한국어 코드페이지에서 한글이 `'?'`로 손상됨
 - **위치**:
-  - `private/save-hook/core/Platform/WindowsIntegration.cs:77-80` (`WindowsIntegration.GetStartMenuShortcutPath`)
-  - 호출처: `private/save-hook/gui/MainWindow.Update.cs:170, 253` (`RefreshIntegrationControls`, `StartMenu_Click`), `private/save-hook/launcher/SettingsCommands.cs:217, 316` (`Status`, `Shortcut`)
-- **심각도 및 우선순위**: **Medium / 수정 우선순위 2위**
+  - `private/save-hook/launcher/Program.cs:54-66`
+  - `private/save-hook/launcher/LauncherCli.cs:37-62` (`LauncherCli.Run`)
+  - `private/save-hook/launcher/InstallDiagnostics.cs:219-220` (`InstallDiagnostics.WriteJson`)
+  - `private/save-hook/launcher/SelfTestCommand.cs:138-153` (`SelfTestCommand.EmitJson`)
+- **심각도 및 우선순위**: **Medium / P1**
 - **신뢰도**: **Confirmed**
 - **문제 및 발생 조건**:
-  1. 사용자가 GUI **런처 없이 바로 열기 → 시작 메뉴 항목 [만들기]** 또는 CLI `hwp-save-hook shortcut create --start-menu`를 실행한다.
-  2. `WindowsIntegration.GetStartMenuShortcutPath` (`WindowsIntegration.cs:78-80`)는 `Environment.GetFolderPath(Environment.SpecialFolder.StartMenu)`를 사용한다.
-  3. Windows에서 `SpecialFolder.StartMenu`는 `%APPDATA%\Microsoft\Windows\Start Menu` 루트이며, Windows 10/11 시작 메뉴의 **"모든 앱(All apps)" 목록 및 표준 검색 색인 경로**는 하위 폴더인 `SpecialFolder.Programs` (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`)이다.
-  4. 같은 저장소의 `HwpInstallations.AddStartMenuShortcuts` (`HwpInstallations.cs:289-290`) 역시 시작 메뉴 바로가기를 찾을 때 `SpecialFolder.Programs`와 `SpecialFolder.CommonPrograms`를 사용한다.
+  - CLI의 모든 JSON 출력은 `InstallDiagnostics.WriteJson`을 통해 `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` 옵션으로 직렬화되어 한글 문자열(`product`, `build`, `note`, `modeNote`, `associationNote`, `error`, 한글 경로 등)을 이스케이프하지 않고 `Console.WriteLine`으로 내보낸다.
+  - 그러나 `Program.cs` 및 `LauncherCli.Run`에 `Console.OutputEncoding = new UTF8Encoding(false)` 설정이 없어, 파이프·파일 리다이렉션 시 .NET이 현재 Windows 콘솔 코드페이지(한국어 Windows `CP949`, 영문 Windows/GitHub Actions `CP437` 등)로 인코딩한다.
 - **실제 영향**:
-  - `README.md:39`, `LauncherWindowController.cs:426`, `MainWindow.Update.cs:267`은 "시작 메뉴에 '한글 (HWP 저장)'을 만듭니다. Windows 검색에서 찾아 열 수 있고, 우클릭으로 작업 표시줄에 고정할 수 있습니다."라고 안내하지만, `Start Menu` 루트에 생성된 `.lnk`는 Windows 10/11 시작 메뉴의 **모든 앱 목록에 표시되지 않으며** Windows 검색 결과에서도 누락되거나 탐색기 경로로만 노출될 수 있다.
+  - **표준 UTF-8 JSON 호환성 깨짐(`CP949`)**: 한국어 Windows에서 `hwp-save-hook status > status.json`, `list > list.json`, `builds-verify --catalog ... > out.json` 실행 시 파일이 CP949 바이트로 저장되어 RFC 8259(UTF-8 필수) 기반 파서(`System.Text.Json`, Python `json.loads`, `jq`, Node.js)에서 디코딩 오류로 파싱에 실패한다. 또한 CP949로 표현할 수 없는 유니코드 문자가 든 문서·폴더 경로가 `'?'`로 변조된다.
+  - **영문 OS·CI 환경 한글 데이터 유실(`CP437`/`CP1252`)**: 영문 Windows 또는 GitHub Actions `windows-latest` 러너에서 CLI JSON 출력의 모든 한글이 `"product": "?? 2020"`처럼 `'?'`로 대체되어 복구 불가능하게 손실된다.
 - **코드·테스트 근거**:
-  - `WindowsIntegration.cs:78-80`: `Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), shortcutName ?? LauncherWindowController.StartMenuShortcutName)`.
-  - `HwpInstallations.cs:289-290`: `SpecialFolder.Programs`, `SpecialFolder.CommonPrograms` 사용.
-  - 실측 확인: 본 Windows 환경에서 `SpecialFolder.StartMenu` = `C:\Users\soulb\AppData\Roaming\Microsoft\Windows\Start Menu`, `SpecialFolder.Programs` = `C:\Users\soulb\AppData\Roaming\Microsoft\Windows\Start Menu\Programs`.
-  - `UxFlowTests.cs`와 `CliTests.cs`는 `DescribeStartMenuShortcut` 문자열 및 `--shortcut` 임시 경로만 검증하며 `GetStartMenuShortcutPath()`가 `Programs` 하위인지 검증하지 않음.
+  - `InstallDiagnostics.cs:220`: `Console.WriteLine(node.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));`
+  - 반면 `SelfTestCommand.cs:150`의 `--json-out` 파일 저장만 `new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)`를 명시하고, 바로 다음 줄 `InstallDiagnostics.WriteJson(node)`(라인 152)는 콘솔 기본 인코딩을 그대로 쓴다.
+  - 현행 `v1.7.7` 바이너리 실증 결과:
+    - `chcp 949` 리다이렉션 출력에 `UTF8Encoding(false, throwOnInvalidBytes: true)` 적용 시 `Unable to translate bytes [C7] at index 288 from specified code page to Unicode` 예외 발생 확인.
+    - `chcp 437` 리다이렉션 출력에서 `"product": "?? 2020"` 치환 확인.
+  - `CliTests.cs:30-35`는 `RedirectStandardOutput = true`에 `StandardOutputEncoding`을 지정하지 않고 ASCII 키만 검증해 이 문제를 놓쳤다.
 - **반증 검토 및 보호 장치**:
-  - 바로가기 생성/읽기/삭제 자체는 예외 없이 동작하며, CLI `--shortcut FILE.lnk`로 경로를 직접 지정한 경우는 영향 없다.
-  - 기존 사용자가 v1.7.4~v1.7.6에서 이미 `Start Menu` 루트에 생성한 `한글 (HWP 저장).lnk`가 남아 있을 수 있으므로, 단순히 `SpecialFolder.Programs`로만 바꾸면 기존 바로가기가 상태 표시에서 누락(`Disabled`)되거나 삭제 버튼으로 지워지지 않는 부작용이 생긴다. 따라서 마이그레이션/이중 정리가 함께 필요하다.
-- **호출 관계 및 영향 범위**: `MainWindow.Update.cs:RefreshIntegrationControls`·`StartMenu_Click`, `SettingsCommands.cs:Status`·`Shortcut` → `WindowsIntegration.GetStartMenuShortcutPath`.
+  - 대화형 터미널 화면에 직접 출력할 때는 Windows 콘솔 유니코드 API(`WriteConsoleW`)가 쓰여 화면에는 한글이 보일 수 있으나, CLI의 핵심 용도인 스크립트 파이프라인·파일 리다이렉션(`GetFileType != FILE_TYPE_CHAR`)에서는 바이트 스트림 인코딩(`Console.OutputEncoding`)이 그대로 적용되어 보호 장치가 없다.
+- **호출 관계 및 영향 범위**:
+  - `Program.cs` → `LauncherCli.Run` 하위 전체 JSON/텍스트 출력 명령(`plan`, `launch`, `inspect`, `list`, `status`, `mode`, `compatible`, `verify`, `shortcut`, `associate`, `approve-build`, `revoke-build`, `self-test`, `builds-verify`, `builds-refresh`, `export-hwp`).
 - **권장 수정 방향**:
-  1. `GetStartMenuShortcutPath`의 생성 대상 기본 폴더를 `Environment.SpecialFolder.Programs` (`Start Menu\Programs`)로 변경한다.
-  2. 기존 v1.7.4~v1.7.6 호환을 위해 `GetStartMenuShortcutStatus` / 생성 / 삭제 시 레거시 위치(`SpecialFolder.StartMenu` 루트)에 이 런처를 가리키는 `한글 (HWP 저장).lnk`가 있으면 함께 인식·정리(생성 시 레거시 중복 삭제, 삭제 시 레거시도 소유권 확인 후 삭제)하도록 보강한다.
+  - CLI 진입점(`Program.cs` 최상단)에서 `var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false); Console.OutputEncoding = utf8NoBom;`을 설정하여(또는 `WriteJson`이 `Console.OpenStandardOutput()`에 BOM 없는 UTF-8 바이트를 직접 기록하여) 코드페이지와 무관하게 항상 유효한 UTF-8(BOM 없음) JSON을 출력하게 한다. `CliTests.cs`의 `ProcessStartInfo`에도 `StandardOutputEncoding = Encoding.UTF8`, `StandardErrorEncoding = Encoding.UTF8`을 명시한다.
 - **회귀 테스트**:
-  - 입력: `WindowsIntegration.GetStartMenuShortcutPath()` 호출 → 기대 결과: 반환 경로의 상위 폴더가 `Environment.GetFolderPath(Environment.SpecialFolder.Programs)`와 대소문자 무시 일치.
-  - 입력: 레거시 루트 위치에 소유 바로가기가 있는 상태에서 생성/삭제 호출 → 기대 결과: 새 `Programs` 위치에 생성되고 레거시 중복 바로가기가 정리됨.
+  - 입력 조건: `cmd.exe /c "chcp 437 >nul & dotnet hwp-save-hook.dll builds-verify --catalog updates/verified-builds.json"`(또는 한글 경로에 대한 `verify`)의 표준 출력을 바이트 배열로 수집.
+  - 기대 결과: BOM이 없고, `new UTF8Encoding(false, true)` 디코딩 및 `JsonNode.Parse`가 성공하며, `"product"` 값이 `"?? 2020"`이 아닌 `"한글 2020"`과 정확히 일치함.
 
 ---
 
-### [ISSUE-003] CLI의 자동 설치본 선택이 `HWPSAVEHOOK_SETTINGS_DIR` 격리를 무시하고 실제 사용자 온라인 검증 목록을 읽음
-
+### [ISSUE-003] 파일 연결 자동 복구(`RepairFileAssociation`)가 임시 폴더(`%TEMP%`) 실행 및 비한글 기본 앱(`OtherDefaultApp`) 상태를 차단하지 않음
 - **위치**:
-  - `private/save-hook/core/Discovery/HwpInstallations.cs:64-81` (`FindPreferred`, `ChoosePreferred`)
-  - `private/save-hook/launcher/InstallDiagnostics.cs:52-58, 124-128` (`ReadInstallations`, `Inspect`)
-  - `private/save-hook/launcher/LauncherCli.cs:139-148` (`Run` — `plan` / `launch`)
-  - `private/save-hook/launcher/SelfTestCommand.cs:55-63` (`Run` — `self-test`)
-- **심각도 및 우선순위**: **Medium / 수정 우선순위 3위**
+  - `private/save-hook/core/Platform/WindowsIntegration.cs:458-464` (`WindowsIntegration.NeedsAssociationRepair`)
+  - `private/save-hook/core/Platform/WindowsIntegration.cs:479-496` (`WindowsIntegration.RepairFileAssociation`, `RepairAssociationCommands`)
+  - `private/save-hook/core/Platform/WindowsIntegration.cs:510-544` (`ShouldRejectAssociationForNonHangulDefault`, `EnableAssociationCore`)
+  - `private/save-hook/gui/MainWindow.Update.cs:141-189` (`MainWindow.RefreshIntegrationStatus`, `RefreshIntegrationControls`)
+  - `private/save-hook/core/Execution/TransparentRunner.cs:290-301` (`TransparentRunner.RepairAssociation`)
+- **심각도 및 우선순위**: **Medium / P1**
 - **신뢰도**: **Confirmed**
 - **문제 및 발생 조건**:
-  1. `HwpInstallations.ChoosePreferred(candidates, cancellationToken)` (`HwpInstallations.cs:78-81`)은 `settingsDirectory` 매개변수 없이 `SignedBuildCatalog.LoadCachedBuilds()`(항상 기본 `%LOCALAPPDATA%\HwpSaveHook`)를 호출한다.
-  2. `HwpInstallations.FindPreferred(explicitPath, cancellationToken)` (`:64-76`) 역시 `ChoosePreferred`를 호출하므로 `settingsDirectory`를 전달할 수 없다.
-  3. 반면 CLI 명령들은 `HWPSAVEHOOK_SETTINGS_DIR` 환경변수로 격리된 설정 폴더(`settings`)를 읽어 사용하는 계약(`docs/BUILD.md:94, 141`)을 갖는다.
-  4. 구체적으로 `InstallDiagnostics.ReadInstallations` (`InstallDiagnostics.cs:54-57`)는 `ReadSelectedPathRaw(settings)`와 `SignedBuildCatalog.LoadCachedBuilds(settings)`에 `settings`를 전달해 각 설치본의 `distributedCatalog`·`reason`을 계산하면서도, 바로 아래 `:57`에서는 `HwpInstallations.ChoosePreferred(all, token)`을 호출해 **`selected` 판정만 실제 사용자 폴더의 `verified-builds.json`을 참조**한다.
-  5. 마찬가지로 `LauncherCli.cs:142` (`plan`/`launch`), `InstallDiagnostics.cs:126` (`inspect`), `SelfTestCommand.cs:59` (`self-test`)에서 `--hwp`를 생략하고 `HWPSAVEHOOK_SETTINGS_DIR`을 지정하면, 자동 탐지 선택 단계(`FindPreferred`)는 실제 사용자 폴더의 온라인 카탈로그로 설치본을 고르고, 직후 `CreatePlan`/`CreateUserPlan` 단계는 격리 폴더의 온라인 카탈로그로 판정한다.
+  - `RepairFileAssociation`은 GUI 시작(`new MainWindow()`), 창 활성화(`Activated`), 투명 실행(`--open`) 때마다 사용자 조작 없이 자동 호출된다.
+  - 수동 연동 켜기(`AssocChanged` → `ConfirmTemporaryLaunch` + `EnableFileAssociation`)에는 (1) 임시 폴더 실행 경고·확인(`IsTemporaryInstallPath`)과 (2) `.hwp` 기본 앱이 비한글일 때 부분 래핑을 거부하는 정책(`ShouldRejectAssociationForNonHangulDefault`)이 모두 적용되어 있다.
+  - 그러나 `NeedsAssociationRepair`와 `RepairFileAssociation`은 `IsFileAssociationOptedIn(settingsDirectory)`(`assoc-backup.txt` 존재) 확인 후 `GetFileAssociationStatus(launcherExePath) == IntegrationStatus.PointsElsewhere`만 제외하고 `RepairAssociationCommands` → `EnableAssociationCore(..., repairTargets: targets)`를 호출한다. `EnableAssociationCore` 역시 `repairTargets is not null` 분기(`WindowsIntegration.cs:523-526`)에서 `ShouldRejectAssociationForNonHangulDefault` 검사를 건너뛴다.
 - **실제 영향**:
-  - 다중 한글이 설치된 PC에서 `HWPSAVEHOOK_SETTINGS_DIR`로 격리된 자동화·테스트를 수행할 때:
-    - `hwp-save-hook list`가 같은 JSON 안에서 격리 폴더에는 없는 온라인 카탈로그 빌드를 `"distributedCatalog": false, "reason": "compatible-needs-opt-in"`으로 보고하면서 동시에 `"selected": true`로 선택하는 자기 모순 결과를 낸다(또는 반대로 격리 폴더에만 넣은 온라인 카탈로그 빌드를 `selected`로 고르지 않음).
-    - `plan`/`launch`/`self-test`도 격리 폴더의 온라인 카탈로그를 반영한 설치본을 고르지 못해 의도한 빌드가 아닌 다른 설치본이 선택된다.
+  1. **임시 폴더(`%TEMP%`) 경로로의 무확인 연결 탈취**: 기존에 더블클릭 연동을 켜 둔(`assoc-backup.txt` 존재) PC에서 한컴 업데이트나 추가 한글 설치로 `.hwp` 등 한글 ProgId의 래핑이 풀려 `GetFileAssociationStatus`가 `Disabled`가 된 상태일 때, 사용자가 새 릴리스 ZIP을 탐색기 미리보기(`%TEMP%\Temp1_...\HwpSaveHook.exe`)에서 열기만 해도 `MainWindow` 생성자가 확인 창 없이 `HKCU\Software\Classes`의 한글 문서 열기 명령을 `%TEMP%` 아래 실행 파일로 덮어쓴다. ZIP 창을 닫아 임시 폴더가 삭제되면 탐색기 한글 문서 더블클릭이 실패한다.
+  2. **비한글 기본 앱 환경의 부분 래핑 및 모순된 상태 문구**: 연동을 켜 둔 뒤 사용자가 Windows `.hwp` 기본 앱을 비한글 앱으로 바꾼 상태(`GetFileAssociationStatus == OtherDefaultApp`)에서 감싸지지 않은 한글 ProgId(`.hwpx` 등)가 있으면 자동 복구가 이를 부분 래핑하고 `repaired = true`를 반환한다. 그 결과 `MainWindow.Update.cs:185-188`이 `ActivityStatus`에 `"한컴 업데이트 등으로 풀려 있던 문서 더블클릭 연동을 다시 연결했습니다."`를 띄우는 동시에 `AssocStatus`에는 `"켜 두었지만 지금은 동작하지 않습니다..."` 경고를 표시한다.
 - **코드·테스트 근거**:
-  - `HwpInstallations.cs:78-81`: `distributedBuilds: Update.SignedBuildCatalog.LoadCachedBuilds()` (기본값 `null` 고정).
-  - 대조: 같은 파일의 `HwpInstallations.ResolveLaunchPath` (`HwpInstallations.cs:143-145`)는 `distributedBuilds: Update.SignedBuildCatalog.LoadCachedBuilds(settingsDirectory)`로 올바르게 격리 경로를 전달함.
-  - `InstallDiagnostics.cs:55-57`: `distributedBuilds`를 지역 변수로 읽어 놓고 `ChoosePreferred(all, token)`에 전달하지 않음.
-  - 또한 `LauncherCli.cs:142` / `SelfTestCommand.cs:59`에서 `--profiler`로 배포 폴더의 프로파일러를 명시해도 `ChoosePreferred`는 CLI 출력 폴더 기준 `SaveHookLauncher.HasX64Profiler()`(항상 `false`)만 참조한다.
+  - `WindowsIntegration.cs:482-484`:
+    `if (!IsFileAssociationOptedIn(settingsDirectory) || GetFileAssociationStatus(launcherExePath) == IntegrationStatus.PointsElsewhere) return false;`
+  - `WindowsIntegration.cs:510-512` 주석은 `".hwp 기본 앱이 한글이 아닌 다른 앱으로 매핑돼 있으면 부분 래핑(.hwpx 등)을 막고 연동을 거부한다"`고 명시하지만 라인 523 `if (repairTargets is not null)` 분기가 라인 533 검사를 우회한다.
+  - `IntegrationTests.cs:171-209`는 `RepairAssociationCommands`의 개별 ProgId 복구만 시험하고 `%TEMP%` 런처 경로 및 `OtherDefaultApp` 상태에서의 `RepairFileAssociation` 차단 여부는 시험하지 않았다.
 - **반증 검토 및 보호 장치**:
-  - 단일 한글만 설치된 PC, `--hwp PATH`를 명시한 CLI 호출, 또는 `HWPSAVEHOOK_SETTINGS_DIR`을 쓰지 않는 일반 GUI 실행에서는 발생하지 않는다.
-  - `SaveHookLauncher.CreatePlan` 단계 자체는 `settings`의 `LoadCachedBuilds(settings)`를 정확히 읽으므로, 잘못된 빌드에 후킹이 무단 적용되는 보안 문제는 발생하지 않고 후보 선택·진단 출력 불일치로 국한된다.
-- **호출 관계 및 영향 범위**: `InstallDiagnostics.ReadInstallations` / `Inspect`, `LauncherCli.Run` (`plan`/`launch`), `SelfTestCommand.Run` → `HwpInstallations.FindPreferred` / `ChoosePreferred` → `HwpInstallations.ChooseCandidate`.
+  - 기존 고정 폴더의 래핑이 온전히 유지된 상태라면 `%TEMP%` 런처에서 `GetFileAssociationStatus`가 `PointsElsewhere`를 반환해 복구가 막히지만, 자동 복구가 본래 겨냥하는 **한컴 업데이트 직후(`.hwp` ProgId가 `Hwp.exe`로 초기화된 상태, 즉 `Disabled`)**에는 `PointsElsewhere`가 아니므로 보호되지 않는다.
+- **호출 관계 및 영향 범위**:
+  - `MainWindow..ctor` / `MainWindow.Activated` → `RefreshIntegrationStatus` → `WindowsIntegration.RepairFileAssociation`.
+  - `TransparentRunner.RunAsync` → `TransparentRunner.RepairAssociation` → `WindowsIntegration.RepairFileAssociation`.
 - **권장 수정 방향**:
-  1. `HwpInstallations.ChoosePreferred`와 `FindPreferred`에 선택 매개변수 `string? settingsDirectory = null, string? profilerDllPath = null`(또는 `IReadOnlyList<KnownHwpBuild>? distributedBuilds = null, bool? x64ProfilerAvailable = null`)을 추가한다.
-  2. `InstallDiagnostics.ReadInstallations`는 이미 읽은 `distributedBuilds`를 넘기고, `LauncherCli`·`InstallDiagnostics.Inspect`·`SelfTestCommand`는 `settings`와 명시된 `profiler` 경로를 전달한다.
+  - `NeedsAssociationRepair`와 `RepairFileAssociation`에서 (1) `IsTemporaryInstallPath(launcherExePath)`이면 자동 복구를 수행하지 않고 즉시 `false`를 반환하며, (2) `GetFileAssociationStatus(launcherExePath) is IntegrationStatus.PointsElsewhere or IntegrationStatus.OtherDefaultApp`일 때도 `false`를 반환하도록 차단 조건을 보강한다.
 - **회귀 테스트**:
-  - 입력: 두 개의 합성 호환 `Hwp.exe`(A: 미등록, B: 격리 폴더 `settingsDir`의 `verified-builds.json`에만 등록)가 있고 기본 `%LOCALAPPDATA%`에는 캐시가 없을 때 `ChoosePreferred([A, B], settingsDirectory: settingsDir)` 호출 → 기대 결과: B가 선택됨.
-  - 입력: 반대로 기본 경로에는 B가 있고 빈 격리 폴더 `settingsDir`을 전달 → 기대 결과: 격리 폴더 기준으로 B를 온라인 카탈로그 매치로 우대하지 않고 A(첫 호환 후보)가 선택됨.
+  - 입력 조건: (1) `assoc-backup.txt`가 존재하고 미래핑 한글 ProgId가 있을 때 `%TEMP%\sub\HwpSaveHook.exe` 경로로 `NeedsAssociationRepair`/`RepairFileAssociation` 호출, (2) `.hwp` 기본 ProgId가 비한글 앱(`OtherDefaultApp`)이고 `.hwpx` 한글 ProgId가 미래핑인 상태에서 호출.
+  - 기대 결과: 두 경우 모두 `false`를 반환하고 레지스트리 열기 명령이 변경되지 않음.
 
 ---
 
-### [ISSUE-004] 자가 진단 작업 폴더에 한글 백업 파일(`.bak`) 생성 시 통과 후에도 사본 자동 삭제 및 14일 정리가 영구 차단됨
-
+### [ISSUE-004] GUI 설치본 드롭다운(`InstallationChoices`) 전환 실패 시 숨겨진 `HwpPath` 불일치로 `[한글 열기]` 버튼이 안내 없이 잠김
 - **위치**:
-  - `private/save-hook/core/Execution/SaveSelfTest.cs:251-267` (`SaveSelfTest.Discard`)
-  - `private/save-hook/core/Execution/SaveSelfTest.cs:273-330` (`SaveSelfTest.Prune`, `GetDiagnosticFiles`)
-- **심각도 및 우선순위**: **Low / 수정 우선순위 4위**
+  - `private/save-hook/gui/MainWindow.Scan.cs:52-65` (`InstallationChoices_SelectionChanged`, `InstallationChoices_DropDownClosed`)
+  - `private/save-hook/gui/MainWindow.Scan.cs:93-121` (`SelectPath`)
+  - `private/save-hook/gui/MainWindow.xaml.cs:192, 220-233` (`UpdateButtons`, `RefreshPathEditor`)
+  - `private/save-hook/gui/MainWindow.xaml:136-153` (`PathEditor`, `HwpPath`, `PathHint`)
+- **심각도 및 우선순위**: **Low / P2**
 - **신뢰도**: **Confirmed**
 - **문제 및 발생 조건**:
-  1. 한글의 `[도구] → [환경 설정] → [파일] → 백업 파일 만들기` 옵션이 켜진 PC(많은 기관 사용자 환경에서 활성화됨)에서 **[저장 자가 진단…]**을 실행하고 사본(`save-self-test.hwp`)을 편집·저장(`Ctrl+S`)한 뒤 한글을 닫는다.
-  2. 한글이 저장 과정에서 같은 `<guid>` 작업 폴더에 `save-self-test.bak` 파일을 생성한다.
-  3. 자가 진단 판정(`Evaluate`)은 정상적으로 `SelfTestVerdict.Passed`를 반환하지만, 직후 `RunAsync` (`:244`)가 호출하는 `Discard(snapshot)` 내부의 `GetDiagnosticFiles` (`:309-324`)는 `save-self-test.hwp`와 `save-self-test.hwpx` 외의 모든 파일이 하나라도 있으면 `null`을 반환하고 삭제를 중단한다.
-  4. 14일이 지난 뒤 `SaveSelfTest.Prune` (`:290-291`)도 동일한 `GetDiagnosticFiles`를 호출하므로 해당 작업 폴더를 영구적으로 건너뛴다.
+  - 2개 이상의 한글이 탐지되어 `InstallationChoices` 콤보박스가 노출된 상태(기본 `_pathEditorOpen == false`, `PathEditor.Visibility == Collapsed`)에서 설치본 `A`(`_plan.HwpPath == A`)가 선택되어 있을 때, 사용자가 드롭다운에서 다른 설치본 `B`를 선택하면 `InstallationChoices_SelectionChanged`(라인 55)가 `SelectPath(B)` 실행 전에 `HwpPath.Text = B`를 먼저 대입한다.
+  - 이어진 `SelectPath(B)`에서 `InspectWithTimeoutAsync`(8초)가 `TimeoutException`이나 `IOException`/`UnauthorizedAccessException`으로 실패하면 `RunOperation`이 예외만 처리하고 종료하므로 `_plan`은 `A`로 남는 반면 `HwpPath.Text`와 `InstallationChoices.SelectedItem`은 `B`로 남는다. 또한 `B`가 그사이 삭제되어 `matches.Count == 0`으로 분기한 경우에도 라인 107이 `HwpPath.Text`만 `A`로 되돌리고 `InstallationChoices.SelectedItem`은 `B`로 남긴다.
 - **실제 영향**:
-  - 자가 진단을 통과했음에도 "통과하면 사본 폴더를 바로 지운다"(`docs/VERSION-COMPATIBILITY.md:270`, `docs/BUILD.md:131`)는 동작이 실패하며, CLI JSON의 `"copy"` 필드에 사본 경로가 남고, 사용자 문서 사본과 `.bak` 파일이 `%LOCALAPPDATA%\HwpSaveHook\self-test\`에 영구 잔류한다.
+  - `LauncherWindowController.ShouldEnableLaunch`(`LauncherWindowController.cs:44-46`)는 `string.Equals(currentPathText, plan.HwpPath, OrdinalIgnoreCase)`를 검사하므로, 유효한 기존 계획 `_plan`(`A`)이 있음에도 숨겨진 `HwpPath.Text`(`B`)와의 불일치 때문에 `[한글 열기]` 버튼이 잠긴다.
+  - 이때 잠금 이유를 안내하는 `PathHint`는 접혀 있는 `PathEditor` 내부에 배치되어 있어(`MainWindow.xaml:136, 150`) 화면에 표시되지 않으며, 드롭다운에는 `B`가, 하단 빌드 상태(`BuildStatus`)에는 `A`가 표시되는 UI 불일치가 발생한다.
 - **코드·테스트 근거**:
-  - `SaveSelfTest.cs:316-318`: 허용 파일명이 `CopyFileName` (`"save-self-test.hwp"`)과 `ConvertedCopyFileName` (`"save-self-test.hwpx"`) 두 개뿐임.
-  - **재현 결과**: `SaveSelfTest.Prepare`로 생성한 폴더에 `save-self-test.bak`을 추가한 뒤 배포 어셈블리로 호출한 결과 `Discard=False`, 30일 경과 `Prune=0`, `copyExists=True` 확인.
+  - `MainWindow.Scan.cs:53-57`: `HwpPath.Text = path; if (InstallationChoices.IsDropDownOpen) return; await SelectPath(path);`
+  - `MainWindow.xaml.cs:223-231`: `PathEditor.Visibility`가 `Collapsed`일 때 자식인 `PathHint.Visibility = Visible`은 렌더링되지 않는다. `UxFlowTests.cs:75-83`은 `NeedsPathConfirmation`과 `ShouldEnableLaunch`의 논리 일치만 검증하고 `PathEditor` 접힘 상태의 드롭다운 실패 복구는 검증하지 않았다.
 - **반증 검토 및 보호 장치**:
-  - 사용자의 다른 파일이나 하위 폴더가 들어 있는 작업 폴더를 실수로 지우지 않으려는 보수적 안전 설계(`docs/VERSION-COMPATIBILITY.md:273`)에서 비롯된 제약이며, 데이터 파괴 방향이 아니라 보존 방향의 실패다.
-  - 또한 한글이 `save-self-test.bak`을 생성하지 않는 환경에서는 정상 삭제된다.
-  - 다만 `save-self-test.bak`은 진단 대상 사본과 같은 고정 stem(`save-self-test.*`)의 한글 백업 산출물이므로, 임의의 사용자 파일을 지우지 않으면서도 안전하게 허용 목록에 포함할 수 있다.
-- **호출 관계 및 영향 범위**: `SaveSelfTest.RunAsync` → `Discard` / `SaveSelfTest.Prepare` → `Prune` → `GetDiagnosticFiles`.
+  - 사용자가 `[바꾸기]`를 두 번 눌러 접거나 `[새로 고침]`을 누르면 복구할 수 있으므로 영구 장애는 아니나(`Low`), 기본 접힘 화면에서는 `[바꾸기]` 안에 미반영 텍스트가 있다는 사실 자체가 보이지 않는다.
+- **호출 관계 및 영향 범위**:
+  - `InstallationChoices` (`SelectionChanged` / `DropDownClosed`) → `SelectPath` → `RunOperation` → `UpdateButtons` / `RefreshPathEditor`.
 - **권장 수정 방향**:
-  - `GetDiagnosticFiles`의 허용 진단 산출물 목록에 `save-self-test.bak`(및 필요 시 `~$save-self-test.hwp` 같은 한글 잠금 잔재 파일명)을 추가하되, 디렉터리·ReparsePoint·임의 파일명 거부 원칙은 그대로 유지한다.
+  - 경로 편집 창이 접혀 있을 때(`!_pathEditorOpen`)는 드롭다운 탐색 중 `HwpPath.Text`를 미리 바꾸지 않거나, `SelectPath`가 새 `_plan`을 확정하지 못하고 종료(예외 또는 `plan is null`에서 기존 `_plan` 유지)될 때 `finally`에서 `HwpPath.Text`와 `InstallationChoices.SelectedItem`을 현재 `_plan?.HwpPath`로 동기화한다.
 - **회귀 테스트**:
-  - 입력: `Prepare`로 만든 폴더에 `save-self-test.bak`을 생성 후 `Discard` 및 15일 경과 `Prune` 호출 → 기대 결과: 둘 다 정상 삭제(`true`, `deleted == 1`).
-  - 입력: 같은 폴더에 무관한 사용자 파일 `notes.txt` 추가 후 `Discard`/`Prune` 호출 → 기대 결과: 기존과 동일하게 보존(`false`, `deleted == 0`).
+  - 입력 조건: 기존 유효 계획 `A`가 설정된 상태에서 후보 `B` 선택 시 경로 검사가 실패(시간 초과/파일 없음)하는 시나리오.
+  - 기대 결과: 실패 안내 문구가 표시된 뒤에도 선택 표시(`SelectedItem`), `HwpPath.Text`, `_plan.HwpPath`가 모두 기존 `A`로 일치하고 `[한글 열기]` 버튼이 활성 상태를 유지함.
 
 ---
 
-### [ISSUE-005] 다중 레코드 설정 파일의 비직렬화 Read-Modify-Write 경합 및 시계 역행 시 TTL 캐시 영구 유지
-
+### [ISSUE-005] CLI `self-test`(및 `inspect`)가 `--hwp` 생략 시 저장된 사용자 한글 경로 설정(`hwp-path-preference.txt`)을 무시함
 - **위치**:
-  - `private/save-hook/core/Platform/SaveHookSettings.cs:168-190` (`ApproveBuild`, `RevokeBuild`)
-  - `private/save-hook/core/Platform/SaveHookSettings.cs:210-253` (`ObserveBuild`, `AcknowledgeBuildChange`)
-  - `private/save-hook/core/Execution/LauncherWindowController.cs:433-454` (`ShouldSkipCatalogRefresh`, `ShouldReuseNormalModeDecision`)
-- **심각도 및 우선순위**: **Low / 수정 우선순위 5위**
+  - `private/save-hook/launcher/SelfTestCommand.cs:58-66` (`SelfTestCommand.Run`)
+  - `private/save-hook/launcher/InstallDiagnostics.cs:124-129` (`InstallDiagnostics.Inspect`)
+  - `private/save-hook/core/Discovery/HwpInstallations.cs:67-80, 130-154` (`FindPreferred` vs `ResolveLaunchPath`)
+- **심각도 및 우선순위**: **Low / P2**
 - **신뢰도**: **Confirmed**
 - **문제 및 발생 조건**:
-  1. **RMW 경합 (Lost Update)**: `ApproveBuild`·`RevokeBuild` (`approved-builds.txt`) 및 `ObserveBuild`·`AcknowledgeBuildChange` (`seen-builds.txt`)는 `WriteSettingAtomic`으로 개별 파일 쓰기의 원자성은 보장하지만, 읽기→수정→쓰기 전체 구간을 감싸는 프로세스 간 뮤텍스가 없다.
-     - 탐색기에서 여러 문서를 한꺼번에 열면 다수의 `--open` 런처가 동시에 `ObserveBuild` (`TransparentRunner.cs:115`)와 `AcknowledgeBuildChange` (`:162`)를 실행하고, `TryThisBuild` 선택 시 `WithNormalModeLock`을 해제한 뒤(`:158`) `ApproveBuild` (`:168`)를 병렬 호출한다. 또한 GUI/CLI가 다른 빌드를 동시에 승인·취소하면 한쪽 변경이 덮어써져 유실될 수 있다.
-  2. **시계 역행 / 미래 타임스탬프 시 캐시 만료 불가**:
-     - `ShouldReuseNormalModeDecision` (`LauncherWindowController.cs:453`): `(nowUtc - stored.DecidedUtc) < (lifetime ?? TimeSpan.FromSeconds(60))`
-     - `ShouldSkipCatalogRefresh` (`LauncherWindowController.cs:437-438`): `(cacheWrittenUtc is not null && nowUtc - cacheWrittenUtc < span) || (lastAttemptUtc is not null && nowUtc - lastAttemptUtc < span)`
-     - 두 함수 모두 경과 시간의 하한(`>= TimeSpan.Zero`)을 확인하지 않는다. 시스템 시계가 과거로 보정되거나(NTP 동기화·수동 변경) 파일에 미래 시각이 기록되면 `nowUtc - recordedUtc`가 음수가 되어 조건이 항상 `true`로 평가된다.
+  - `SelfTestCommand`는 GUI `[저장 자가 진단…]`에 대응하는 CLI 명령(`docs/BUILD.md:118-128`, `SelfTestCommand.cs:13`)으로, 같은 설정 디렉터리(`HWPSAVEHOOK_SETTINGS_DIR` 또는 `%LOCALAPPDATA%\HwpSaveHook`)에서 `compatible-mode.txt`, `approved-builds.txt`, `verified-builds.json`을 읽는다.
+  - 그러나 `--hwp` 옵션이 생략됐을 때 `SaveHookSettings.ReadPathPreference(settings)`/`HwpInstallations.ResolveLaunchPath` 대신 `HwpInstallations.FindPreferred(null, token, settings, profiler)`를 호출하여 사용자가 GUI에서 지정해 저장한 경로(`hwp-path-preference.txt`의 `manual:<경로>`)를 무시하고 전체 자동 탐지(`Discover` → `ChoosePreferred`)를 수행한다.
 - **실제 영향**:
-  - RMW 경합: 동시 실행 시 빌드 변경 안내 미확인/중복 표시 또는 다른 빌드의 승인·취소 결과 1건 유실(파일 손상은 발생하지 않음).
-  - 음수 경과 시간: 미래 시각이 도래할 때까지 60초 일반 모드 결정 캐시가 만료되지 않고 계속 재사용되거나, 10분 온라인 카탈로그 즉석 갱신 쿨다운이 풀리지 않음.
+  - 한글이 2개 이상 설치된 PC에서 사용자가 런처에 특정 한글(예: 한글 2024 또는 2020)을 지정해 두고 `hwp-save-hook self-test --file sample.hwp`를 실행하면, 실제 런처·더블클릭이 실행하는 한글이 아닌 다른 설치본(예: 내장 검증 우선순위가 높은 한글 2022)으로 자가 진단을 수행해 결과를 오판할 수 있다.
+  - 또한 지정해 둔 한글 실행 파일이 이동·삭제된 상태나 `hwp-path-preference.txt`가 손상된 상태에서도 GUI/`--open`의 fail-closed 차단 규칙(`docs/BUILD.md:67`)과 달리 다른 설치본으로 조용히 폴백한다.
 - **코드·테스트 근거**:
-  - `SaveHookSettings.cs:172-177, 185-188, 214-228, 245-250`: `Read*`와 `WriteSettingAtomic` 사이에 락 없음.
-  - `LauncherWindowController.cs:437-438, 453`: `< span` / `< lifetime` 상한 비교만 존재, `>= TimeSpan.Zero` 하한 비교 누락.
-  - `UxFlowTests.cs:194-222`: 양수 경과 시간(0초~61초, 0분~11분)만 테스트하며 음수 경과 시간(시계 역행) 테스트 누락.
+  - `SelfTestCommand.cs:62`: `string? path = HwpInstallations.FindPreferred(hwp, token, settings, profiler);`
+  - 격리 `HWPSAVEHOOK_SETTINGS_DIR`에 `SaveHookSettings.WriteSelectedPath(customHwp, settings)`를 기록한 뒤 `--hwp` 없이 `hwp-save-hook self-test`와 `inspect`를 실행한 결과, 두 명령 모두 저장된 `customHwp` 대신 시스템에 설치된 `C:\Program Files (x86)\HNC\Office 2022\HOffice120\bin\hwp.exe`를 선택함을 실증 확인했다.
 - **반증 검토 및 보호 장치**:
-  - 단일 문서 열기나 동일 빌드에 대한 중복 `ApproveBuild`는 멱등이므로 정상 동작한다.
-  - 일반 PC에서 시계가 크게 역행하는 빈도는 낮으며, `RevokeBuild`는 같은 빌드의 `normal-mode-decision.txt`를 명시 삭제하므로 취소 직후 재승인 문제는 이미 차단되어 있다.
-- **호출 관계 및 영향 범위**: `TransparentRunner.RunAsync`, `MainWindow.Builds`, `SettingsCommands.BuildApproval` → `SaveHookSettings` / `LauncherWindowController`.
+  - `plan`과 `launch`에 대해서는 `docs/BUILD.md:92`에 `"--hwp가 없으면 CLI의 자동 탐지를 사용합니다"`라고 명시되어 있으나, `self-test`는 `"GUI 설정과 같은 명령"` 표(`docs/BUILD.md:118-128`)에 속하며 다른 설정 파일은 모두 읽으면서 경로 설정만 읽지 않는 비일관성이 있다. 사용자가 `--hwp`를 항상 명시하면 우회 가능하다(`Low`).
+- **호출 관계 및 영향 범위**:
+  - `LauncherCli.Run("self-test")` → `SelfTestCommand.Run` → `HwpInstallations.FindPreferred`.
+  - (`inspect`도 동일하게 `FindPreferred`를 사용하므로 문서에 명시하거나 경로 선택 규칙을 맞출 필요가 있음.)
 - **권장 수정 방향**:
-  1. `ShouldReuseNormalModeDecision`과 `ShouldSkipCatalogRefresh`에서 경과 시간 `delta = nowUtc - recordedUtc`가 `delta >= TimeSpan.Zero && delta < window`일 때만 `true`를 반환하도록 보강한다(경미한 시계 지터 허용이 필요하면 예: `delta >= TimeSpan.FromSeconds(-5)`로 상한 제한).
-  2. `approved-builds.txt`·`seen-builds.txt`의 Read-Modify-Write 구간을 설정 디렉터리 해시 기반의 짧은 로컬 뮤텍스(`Local\HwpSaveHook.Settings.<dirHash>`)로 직렬화한다.
+  - `SelfTestCommand.Run`에서 `hwp is null`일 때 `SaveHookSettings.ReadPathPreference(settings)`(또는 `HwpInstallations.ResolveLaunchPath`)를 우선 확인하여, 수동 지정 경로가 있으면 그 경로를 검증해 사용하고(누락·손상 시 종료 코드 5 실패, 미선택 다중 설치본이면 `--hwp` 지정 안내), 수동 지정이 없을 때만 자동 선택을 수행하도록 정합화한다.
 - **회귀 테스트**:
-  - 입력: `ShouldReuseNormalModeDecision`에 `decidedUtc = nowUtc.AddMinutes(5)` 전달 → 기대 결과: `false`.
-  - 입력: `ShouldSkipCatalogRefresh`에 `lastAttemptUtc = nowUtc.AddHours(1)` 전달 → 기대 결과: `false`.
-  - 입력: 두 스레드/프로세스가 서로 다른 SHA-256 두 개로 `ApproveBuild`를 동시 호출 → 기대 결과: 두 SHA-256 모두 `ReadApprovedBuilds`에 보존됨.
+  - 입력 조건: 격리 `HWPSAVEHOOK_SETTINGS_DIR`에 유효한 수동 경로 `A`와 누락된 수동 경로 `B`를 각각 저장한 상태에서 `--hwp` 없이 `self-test` 실행.
+  - 기대 결과: `A`가 저장된 경우 시스템의 다른 설치본 대신 `A`를 대상으로 계획·진단하고, `B`가 저장된 경우 자동 폴백 없이 실패(종료 코드 5)를 반환함.
 
 ---
 
-### [ISSUE-006] CLI `self-test` 실행 시 자식 `Hwp.exe`의 콘솔 출력이 stdout JSON에 혼입되어 기계 파싱이 깨짐
-
+### [ISSUE-006] 레지스트리 격리(`HWPSAVEHOOK_CLASSES_PREFIX`) 시 `IsHangulProgId`·`GetFileAssociationStatus`의 접두사 미전달로 `status`와 `associate` 판정이 불일치함
 - **위치**:
-  - `private/save-hook/launcher/SelfTestCommand.cs:86-109` (`SelfTestCommand.Run`)
-  - `private/save-hook/core/Execution/SaveHookLauncher.cs:568-576` (`SaveHookLauncher.CreateStartInfo`)
-- **심각도 및 우선순위**: **Low / 수정 우선순위 6위**
+  - `private/save-hook/core/Platform/WindowsIntegration.cs:292-314` (`FindHangulProgIds`, `IsHangulProgId`)
+  - `private/save-hook/core/Platform/WindowsIntegration.cs:418-439` (`GetFileAssociationStatus`)
+  - `private/save-hook/core/Platform/WindowsIntegration.cs:533, 667` (`EnableAssociationCore`, `DisableAssociationCore`)
+  - `private/save-hook/launcher/SettingsCommands.cs:218, 404-410` (`Status`, `Associate`)
+- **심각도 및 우선순위**: **Low / P3**
 - **신뢰도**: **Confirmed**
 - **문제 및 발생 조건**:
-  1. 개발자·자동화 스크립트가 `hwp-save-hook self-test --file DOC.hwp --profiler ...`를 실행하고 stdout의 JSON 결과를 파싱한다.
-  2. `SelfTestCommand.cs:86`은 `SaveSelfTest.RunAsync` → `SaveHookLauncher.Launch`를 호출한다. `CreateStartInfo` (`SaveHookLauncher.cs:571-576`)는 `UseShellExecute = false`로 자식 `Hwp.exe`를 시작하며, `SelfTestCommand`는 `LauncherCli.launch` (`LauncherCli.cs:198-199`)와 달리 표준 핸들 분리나 자식 콘솔 분리를 수행하지 않는다.
-  3. 실제 한글 2024(`13.0.0.4288`) 실행 시 `HncOfficeEngine.dll`이 부모 콘솔/stdout에 `Unable to open file.`을 수십 줄 출력하여 CLI가 마지막에 출력하는 JSON 앞에 비-JSON 텍스트가 그대로 섞인다.
-  4. `docs/PR-ISSUE-FOLLOWUP-2026-12-16.md:162` 기록에 따르면 단순 표준 핸들 상속 플래그 해제(`SetHandleInformation`)만으로는 차단되지 않았으며, 자식 `Hwp.exe`가 부모 콘솔을 공유하거나 stdout을 직접 쓰는 경로가 남아 있다.
+  - `WindowsIntegration.IsHangulProgId(string progId, string classesPrefix = DefaultClassesPrefix)`(라인 307)는 격리 레지스트리 접두사를 받을 수 있도록 설계되어 있으나, 실제로 이를 호출하는 `FindHangulProgIds()`(라인 300), `GetFileAssociationStatus`(라인 434), `EnableAssociationCore`(라인 533), `DisableAssociationCore`(라인 667) 어디에서도 `classesSubKeyPrefix`를 넘기지 않는다.
+  - 특히 `GetFileAssociationStatus`(라인 434)는 `if (customProgId is null && classesSubKeyPrefix is null && mapped && !IsHangulProgId(progId)) return IntegrationStatus.OtherDefaultApp;`으로 작성되어 `classesSubKeyPrefix`가 지정되면 `OtherDefaultApp` 판정을 생략하고 `Disabled`를 반환하는 반면, `EnableAssociationCore`(라인 533)는 `classesSubKeyPrefix`가 지정되어 있어도 비한글 기본 앱이면 `InvalidOperationException`을 던진다.
 - **실제 영향**:
-  - `self-test`의 종료 코드(0/3/4/5)와 판정 자체는 정상 동작하지만, `hwp-save-hook self-test ... | ConvertFrom-Json` 같은 자동화 파이프라인에서 stdout JSON 파싱이 실패한다.
+  - `.hwp` 기본 앱이 한글이 아닌 PC에서 `HWPSAVEHOOK_SETTINGS_DIR`와 `HWPSAVEHOOK_CLASSES_PREFIX`를 설정하고 `hwp-save-hook status`를 호출하면 `"association": "disabled"`로 출력되나, 이어서 `hwp-save-hook associate on`을 실행하면 비한글 기본 앱 사유로 실패(종료 코드 5)하여 상태 조회와 실행 명령의 결과가 모순된다.
+  - 또한 격리 레지스트리 하위(`HKCU\<prefix>\<ProgId>\shell\open\command`)에만 명령이 존재하는 테스트 시나리오에서 `FindHangulProgIds` 및 `DisableFileAssociation`의 누락 백업 정리 루프(라인 667)가 격리 키가 아닌 실제 `HKCU\Software\Classes`를 조회한다.
 - **코드·테스트 근거**:
-  - `SelfTestCommand.cs:84-88`: 안내 문구는 `Console.Error.WriteLine`으로 분리했으나, 자식 `Hwp.exe` 실행 결과와 JSON 출력(`InstallDiagnostics.WriteJson`)이 같은 stdout/콘솔 버퍼를 공유함.
-  - 실기 재현 근거: `docs/VERSION-COMPATIBILITY.md:180` ("한글(`HncOfficeEngine.dll`)이 콘솔에 `Unable to open file.`을 수십 줄 써서 CLI 출력의 JSON 앞에 섞임"), `docs/PR-ISSUE-FOLLOWUP-2026-12-16.md:162`.
-  - GUI(`[저장 자가 진단…]`)는 콘솔 창이 없는 `WinExe`이므로 영향 없다.
+  - `WindowsIntegration.cs:307`: `internal static bool IsHangulProgId(string progId, string classesPrefix = DefaultClassesPrefix)` — `classesPrefix` 인자를 받는 호출자가 저장소 전체에 0곳임을 CodeGraph 및 전문 검색으로 확인했다.
+  - `CliTests.cs:393-397`에서 비한글 기본 앱 PC일 때 `assocOn.Code == 5`로 스킵 처리되는 바로 그 경로에서 `status`는 `disabled`를 반환한다.
 - **반증 검토 및 보호 장치**:
-  - CLI `self-test`의 종료 코드 계약(`0/3/4/5`)에는 영향이 없으며, 사람이 터미널에서 읽는 경우에도 마지막 JSON 블록은 확인 가능하다.
-  - `CreateStartInfo`에서 `RedirectStandardOutput = true`를 무조건 켜면 버퍼 미소비 시 자식 프로세스 데드락 위험이 있으므로, 반드시 비동기 소비(`BeginOutputReadLine` 또는 `NUL` 리다이렉션)나 `CreateNoWindow` / Win32 `DETACHED_PROCESS`·`--json-out FILE` 옵션을 신중히 적용해야 한다.
-- **호출 관계 및 영향 범위**: `SelfTestCommand.Run` → `SaveSelfTest.RunAsync` → `SaveHookLauncher.Launch` → `CreateStartInfo`.
+  - `HWPSAVEHOOK_CLASSES_PREFIX`는 일반 사용자 GUI 경로가 아니라 CLI 테스트·자동화 격리 전용 환경변수(`docs/BUILD.md:141`)이며, 실제 사용자 레지스트리(`Software\Classes`)를 오염시키지는 않으므로 영향 범위는 제한적이다(`Low`).
+- **호출 관계 및 영향 범위**:
+  - `SettingsCommands.Status` / `SettingsCommands.Associate` → `WindowsIntegration.{GetFileAssociationStatus, EnableFileAssociation, DisableFileAssociation}`.
 - **권장 수정 방향**:
-  - 단기·안전 해법: `SelfTestCommand`에 `--json-out FILE` 옵션을 추가하거나, CLI에서 `Hwp.exe`를 기동할 때 `RedirectStandardOutput = true` + `RedirectStandardError = true`로 설정하고 출력을 비동기 드레인(폐기 또는 `stderr` 전달)하여 `stdout` 파이프가 순수 JSON만 유지하도록 격리한다(파이프 리다이렉션 및 콘솔 직접 실행 모두 실기 확인 필요).
+  - `FindHangulProgIds(string classesPrefix = DefaultClassesPrefix)` 오버로드를 두고 `EnableAssociationCore`, `DisableAssociationCore`, `GetFileAssociationStatus`가 모두 `prefix`를 `IsHangulProgId(progId, prefix)`에 일관되게 전달하며, `GetFileAssociationStatus`에서도 `customProgId is null && mapped && !IsHangulProgId(progId, prefix)`일 때 `OtherDefaultApp`을 반환하도록 통일한다.
 - **회귀 테스트**:
-  - 입력: stdout에 잡음 텍스트를 출력하는 스텁 `Hwp.exe`로 CLI `self-test` 또는 `launch`의 출력 파이프 리다이렉션 실행 → 기대 결과: CLI stdout 전체가 `JsonDocument.Parse`로 오류 없이 파싱됨.
+  - 입력 조건: 격리 `classesPrefix` 아래에만 한글 래퍼 명령이 등록된 ProgId에 대한 `IsHangulProgIds`/`DisableFileAssociation` 호출 및 비한글 `.hwp` 기본 앱 상태에서의 격리 `status` 조회.
+  - 기대 결과: 격리 접두사 기준으로 ProgId 소유권과 `other-default-app` 상태가 `status`와 `associate` 양쪽에서 동일하게 판정됨.
 
 ---
 
 ## 5. Potential Functional Gaps
 
 ### 확인된 기능 공백 (Confirmed)
-1. **GUI `[빌드 정보 복사]`의 읽기 불가(`Unreadable`) 상태 무경고 복사** (`private/save-hook/gui/MainWindow.Builds.cs:243-274`, `core/Inspection/BuildReport.cs:34-56`):
-   - 런처가 `Hwp.exe`를 표시한 뒤 파일이 이동·삭제되거나 잠겨 읽을 수 없게 된 상태에서 `[빌드 정보 복사]`를 누르면, `TryHashFile`이 `null`, `Inspect`가 `HwpBuildKind.Unreadable`을 반환함에도 `BuildReport.BuildFields`는 `build.Error`를 생략하고 빈 `sha256`과 `reason: build-hash-mismatch`를 클립보드에 복사한 뒤 `"빌드 정보를 클립보드에 복사했습니다."`라고 성공 안내를 표시한다. `build.Kind == HwpBuildKind.Unreadable`이면 복사 전 오류 안내를 표시하거나 최소한 `error` 필드를 출력해야 한다.
-2. **GUI 창 활성화(`Activated`)마다 UI 스레드 동기 설정/서명 검증 및 중복 복구 태스크** (`MainWindow.xaml.cs:67-76`, `MainWindow.Update.cs:141-159`):
-   - `MainWindow`가 포커스를 얻을 때마다 UI 스레드에서 `RefreshMode()`가 동기 호출되어 `save-mode.txt`, `compatible-mode.txt`, `approved-builds.txt`, `verified-builds.json`(ECDSA P-256 검증 포함)을 모두 다시 읽는다. 또한 `RefreshIntegrationStatus()`는 직전 백그라운드 `RepairFileAssociation` 태스크가 끝나기 전에 호출되어도 중복 병합(coalescing) 없이 새 `Task.Run`을 계속 띄운다.
-3. **일괄 HWPX→HWP 변환 취소 시 앞선 파일의 `cleanupWarning` 인자 누락** (`MainWindow.Documents.cs:135`):
-   - `catch (HwpxExportCanceledException error)` 분기에서 `FormatBatchExportSummary(done, failures, skipped)`에 `cleanupWarning`을 전달하지 않는다(단, `error.Message` 자체에 이미 `CleanupNotice`가 포함되어 있어 실질적인 사용자 정보 손실은 경미함).
-4. **자가 진단 통과 후 제보 안내가 온라인 검증 목록 빌드(`catalog-hash-match`)를 구분하지 않음** (`MainWindow.Builds.cs:209`):
-   - `if (outcome.Passed && plan.Build?.HasCompatibleTarget == true)`는 내장 `Verified`만 제외하므로, 이미 온라인 검증 목록에 등록된 빌드(`plan.DistributedBuild is not null`)도 미등록 빌드와 동일한 `"이 결과를 제보하면 검증 목록에 추가할 수 있습니다."` 문구를 표시한다.
+1. **자가 진단 중 작업 취소(GUI `[작업 취소]` / CLI `Ctrl+C`) 시 열린 한글 안내 및 출력 계약 부재**
+   - 근거: `MainWindow.Builds.cs:181-202`, `MainWindow.xaml.cs:148-151`, `SelfTestCommand.cs:86-92`, `SaveSelfTest.cs:248-252`.
+   - GUI에서 자가 진단으로 `Hwp.exe`가 임시 사본(`%LOCALAPPDATA%\HwpSaveHook\self-test\<guid>\save-self-test.hwp`)을 연 상태에서 `[작업 취소]`를 누르면 한글 창은 열린 채로 남는데 상태 문구는 `"작업을 취소했습니다."`만 표시된다(`HwpxExport`의 종료 확인 안내와 대조적). 사용자가 열린 창이 임시 진단 사본임을 모르고 편집하거나 닫지 않은 채 재실행을 시도할 수 있다. 또한 CLI `self-test`는 `ExportCommand`와 달리 `Console.CancelKeyPress`를 처리하지 않아 `Ctrl+C` 시 `--json-out` 및 stdout JSON 출력 없이 종료된다.
+2. **CLI `inspect`·`list`의 64비트 관리 빌드 `reason` 판정과 배포 GUI `[빌드 정보 복사]` 간 불일치**
+   - 근거: `InstallDiagnostics.cs:57, 87, 202` vs `MainWindow.Builds.cs:257`.
+   - `InstallDiagnostics`는 `SaveHookLauncher.HasX64Profiler()`를 인자 없이 호출해 CLI 빌드 출력 폴더(`launcher/bin/...`, 프로파일러 미포함)에서 `profiler\x64\HwpSaveHookProfiler.dll` 존재 여부를 검사하므로 항상 `false`가 된다(`inspect`는 `--profiler` 옵션도 받지 않음). 그 결과 64비트 관리 `Hwp.exe`를 검사하면 배포 GUI `[빌드 정보 복사]`는 `reason: compatible-needs-opt-in`을 출력하는 반면 CLI `inspect`/`list`는 `"compatible": true`이면서도 `"reason": "unsupported-architecture"`를 출력한다.
+3. **`MainWindow` 초기 로드 시 상태 문구(`ActivityStatus.Text`) 덮어쓰기 경합**
+   - 근거: `MainWindow.xaml.cs:100-110`, `MainWindow.Builds.cs:126`, `MainWindow.Update.cs:60-64, 74`.
+   - `Window_Loaded`에서 `UpdateInstaller.ConsumeResult`로 일회성 업데이트 결과 파일(성공·롤백·복구 필요 안내)을 읽어 소비·삭제한 직후 지난 실행의 HWPX 변환 감지 경고(`ShowConversionAlertsAsync`)가 함께 존재하면 `ActivityStatus.Text`가 변환 경고와 빌드 변경 안내만으로 덮어써져 업데이트 결과 문구가 유실된다. 또한 시작 시 백그라운드 `CheckForUpdate(userInitiated: false)`가 느린 네트워크에서 최대 30초 대기하는 동안 사용자가 빠른 작업(`[저장 파일 형식 확인]` 등)을 마쳐 `_busy`가 다시 `false`가 되면, 뒤늦게 완료된 자동 업데이트 확인이 새 버전 또는 매니페스트 만료 문구로 직전 사용자 작업 결과를 덮어쓸 수 있다.
+4. **열려 있는 `.hwp` 검사 시 `STG_E_LOCKVIOLATION` 미분류 및 구버전 Python에서의 `tools/inspect_format.py` 예외 처리**
+   - 근거: `SavedFileInspector.cs:82-87`, `tools/inspect_format.py:21, 33, 58, 60`.
+   - `SavedFileInspector.InspectCompoundFile`은 `STG_E_SHAREVIOLATION`(`0x80030020`)만 `"문서가 열려 있습니다..."`로 안내하고 `STG_E_LOCKVIOLATION`(`0x80030021`)은 일반 `"복합 문서 컨테이너를 열 수 없습니다."`로 처리한다. 보조 스크립트 `tools/inspect_format.py`는 (a) 손상된 CFB/ZIP 매직 파일에서 `cfb_candidate`/`zip_candidate`(종료 코드 6) 대신 `error`(종료 코드 5)로 빠지고, (b) `sys.stdout.reconfigure(encoding='utf-8')`가 없어 UTF-8 기본 모드가 도입된 Python 3.15 미만 Windows 환경(`PYTHONUTF8` 미설정, `cp949`)에서는 비CP949 유니코드 경로 출력 시 `UnicodeEncodeError`가 발생할 수 있다.
 
-### 가능성 높은 공백 (Likely)
-1. **UAC 관리자 권한(승격)과 일반 사용자(비승격) 프로세스 간 네임드 뮤텍스 ACL 충돌** (`SaveHookLauncher.cs:548, 618`, `TransparentRunner.cs:353, 363`, `WindowsIntegration.cs:582`):
-   - `Local\HwpSaveHook.Launch`, `Local\HwpSaveHook.InstallChoice`, `Global\HwpSaveHook.Association.<SID>`가 모두 기본 DACL(`new Mutex(false, name)`)로 생성된다. 만약 승격된 프로세스가 뮤텍스를 점유한 동안 비승격 런처가 같은 뮤텍스를 열면 `UnauthorizedAccessException`이 발생할 수 있다.
-2. **다중 한글 설치 PC에서의 HWPX→HWP COM 서버 선택 불가**:
-   - `HwpxExport.ReadHwpData`는 Windows에 등록된 `HWPFrame.HwpObject` / `.2` 단일 COM 서버만 호출한다. 현재는 결과에 실제 사용된 오토메이션 버전을 표시하고 문서로 안내하고 있으나, 선택된 한글과 등록된 COM 서버가 다른 환경에서의 명시적 안내·진단 연동 여지가 남아 있다.
+### 가능성 높은 기능 공백 (Likely)
+1. **다중 한글 설치 환경에서 HWPX → HWP 변환 시 실제 실행될 COM 오토메이션 서버 사전 안내 부재**
+   - 근거: `HwpxExport.cs:415`, `MainWindow.Documents.cs:77-96`, `README.md:56`.
+   - `HwpxExport`는 Windows에 전역 등록된 `HWPFrame.HwpObject` COM 서버를 호출하므로 런처에서 선택한 한글과 다른 버전의 한글이 변환을 수행할 수 있다. 현재 성공 후에는 오토메이션 버전을 표시하고 `CLI list`에서도 `automation` 경로를 보여 주지만, GUI에서 변환을 시작하기 전이나 실패 시 어느 경로의 COM 서버가 등록되어 있는지(`HwpInstallations.GetAutomationServers()`) 안내하지 않는다.
+2. **`MAX_PATH`(260자) 이상 깊은 폴더에 런처를 압축 해제한 경우의 모듈 경로 판별 한계**
+   - 근거: `HangulProcesses.cs:147, 334, 392` (`ModuleEntry32.ExePath`, `SizeConst = 260`).
+   - Win32 `CreateToolhelp32Snapshot`/`MODULEENTRY32W` API 자체의 `szExePath[260]` 길이 제한과 CLR v4 네이티브 프로파일러 로더 특성상, 런처 폴더 경로가 지나치게 길어 `HwpSaveHookProfiler.dll` 전체 경로가 260자를 넘으면 프로파일러 로드가 실패하거나 `ExePath`가 잘려 `MatchesExpectedProfiler`가 `Unknown`으로 판정할 가능성이 높다(임시 폴더 경고 `IsTemporaryInstallPath`는 있으나 긴 설치 경로 경고는 없음).
 
-### 검증 필요 가설 (Speculative)
-1. **한글 2020 교육기관용(`11.0.0.9172`, 온라인 등록) 실기 검증 및 내장 승격 전제**:
-   - 사용자 제보(#3)로 기존 HWP 편집 저장·자가 진단·OFF 전환만 확인되었으며, 유지보수자 실물 아키텍처(x86) 확인 및 빈 문서·복합 서식·기존 HWPX·`Alt+V`·COM 내보내기 매트릭스가 미완료 상태다(`docs/PR-ISSUE-FOLLOWUP-2026-12-16.md` F-02·F-03·F-04).
-2. **자가 진단 `compiled` 기록 시점과 실제 저장 시점의 괴리(L-2 / F-08)**:
-   - `ReJITCompilationFinished`의 `compiled` 로그는 대상 메서드가 처음 호출될 때 1회만 남는다. 2026-12-17 한글 2024 서식 문서 시험에서 `compiled` 시각과 최종 파일 저장 시각이 30초 차이 난 사례가 관찰되었으며(`docs/VERSION-COMPATIBILITY.md:183`), 향후 문서 열기 단계에서 대상 메서드를 선행 호출하는 빌드가 나오면 거짓 통과 가능성이 제기된다.
-3. **2026년 신규 출시 한컴오피스 및 64비트 관리/.NET Core apphost 실기 동작**:
-   - x64 프로파일러 DLL은 `InstantiateProbe`로 로드·QI까지만 검증되었고 실제 64비트 관리 `Hwp.exe`에서의 ReJIT 실기 검증은 미실시 상태다.
-4. **프로파일러 `DllCanUnloadNow()` 무조건 `S_OK` 및 경고 스레드 수명** (`profiler/HwpSaveHookProfiler.cpp:650-651, 797-800`):
-   - `ShowConversionAlert` 스레드가 `MessageBoxW`를 띄운 상태에서 DLL이 언로드되면 코드 페이지 해제가 이론상 가능하지만, .NET Framework CLR startup profiler는 프로세스 종료까지 언로드되지 않으므로 실환경 발현 가능성은 매우 낮다.
+### 검증 필요 가설 (Speculative — 확인된 결함과 분리)
+1. **한글 2020 교육기관용(`11.0.0.9172`)의 미검증 저장 경로 및 내장 `Verified` 승격 가능 여부**
+   - 현재 사용자 제보(#3)를 바탕으로 온라인 검증 목록에 등록되어 기존 HWP `Ctrl+S` 및 자가 진단 통과는 확인됐으나, 새 문서 첫 저장·복합 서식(표/그림)·기존 HWPX `Ctrl+S`·`Alt+V` 형식 선택·COM 내보내기 및 x86 PE 아키텍처의 유지보수자 직접 실기 확인(`docs/PR-ISSUE-FOLLOWUP-2026-12-16.md` F-02~F-04)이 남아 있다.
+2. **자가 진단(`SaveSelfTest`)에서 문서 열기 단계의 조기 JIT 컴파일에 따른 `compiled` 판정 약화 가능성**
+   - 한글 2022·2024 정적 분석에서는 `ConvertToHwpxPath`가 저장 실행(`DoSaveDocument`/`DoSaveActiveDocument`)에서만 호출되어 `compiled`가 곧 저장 경로 도달을 뜻하지만, 향후 다른 빌드에서 문서를 여는 중에 해당 메서드가 선행 호출될 수 있는지는 추가 실기 관찰(`F-08`)이 필요하다.
+3. **2026년 출시 최신 한컴오피스 및 차세대 빌드 구조 호환성**
+   - 연도 표기 없는 최신 한컴오피스 설치본이 기존 `.NET Framework 4.x` x86 구조를 유지하는지, 혹은 64비트 관리 코드·`.NET` apphost(`Hwp.dll`)·네이티브 구조로 전환되었는지 실물 바이너리 확보 후 확인이 필요하다.
 
 ---
 
 ## 6. Documentation Mismatches
 
-| 번호 | 문서 위치 | 문서 기재 내용 | 실제 코드 / 최신 기록 | 권장 조치 |
-|---|---|---|---|---|
-| DOC-1 | `docs/VERSION-COMPATIBILITY.md:201` | 한글 2024 `13.0.0.4288` 절 말미: `"새 문서 첫 저장과 서식이 많은 문서의 저장은 아직 시험하지 않았습니다(docs/MANUAL-VERIFICATION.md §1)."` | 바로 위 `:168-178`(2026-12-17 재시험 표) 및 `README.md:68`에서 새 문서 첫 저장(HWP 선택)과 굵은 글씨·표·그림 서식 문서 시험을 **완료**했다고 기록함 | `:201`의 구 미시험 문장을 2026-12-17 재시험 결과에 맞게 삭제·정정 |
-| DOC-2 | `docs/VERSION-COMPATIBILITY.md:35` | `"2018·2020·2024의 바이너리와 에디션별 실제 저장 동작은 확인이 필요합니다."` | 같은 문서 `:142-238`과 `README.md:64-68`에 2018·2024 실기 검증 및 2020 교육기관용 사용자 제보 결과가 반영되어 있음 | 2026년 11월 당시 미확인 문구를 현재 검증 현황 요약으로 업데이트 |
-| DOC-3 | `README.md:39`, `LauncherWindowController.cs:426`, `MainWindow.Update.cs:267` | 시작 메뉴 항목을 만들어 `"Windows 검색에서 찾아 열 수 있고, 우클릭으로 작업 표시줄에 고정할 수 있습니다."` | `WindowsIntegration.cs:78-80`은 `SpecialFolder.Programs`가 아닌 `SpecialFolder.StartMenu` 루트에 `.lnk`를 생성함 ([ISSUE-002]) | [ISSUE-002] 수정으로 코드를 표준 `SpecialFolder.Programs`에 맞추고 레거시 정리 추가 |
-| DOC-4 | `docs/PR-ISSUE-FOLLOWUP-2026-12-16.md:54` 및 `:39-128` 체크박스 | `:54`에서 `"BuildReport.BuildFields는 아키텍처를 출력하지 않으며..."`라고 기술하고, F-01·F-05·F-06·F-07 하위 체크박스가 모두 미완료 `[ ]` 상태 | v1.7.6(`f1f36f8`)에서 `BuildReport.cs:51-54`에 `launcherVersion`·`architecture`·`additionalConversionPath`가 이미 반영됐고 `:155-161` 완료 표에도 F-01·F-05·F-06·F-07 완료로 기록됨 | 계획 문서의 완료 체크박스 및 `:54` 시점 주석을 현행 `v1.7.6` 반영 상태와 동기화 |
+현행 코드(`v1.7.7`, `a0cc740`)와 저장소 문서를 대조한 결과 다음 4건의 문서 불일치가 확인되었다.
+
+1. **`docs/superpowers/specs/2026-11-26-hwp-save-hook-design.md` (`README.md:161`에서 "시스템 설계 및 동작 원리"로 직접 링크됨)**
+   - **불일치 내용**:
+     - 라인 3, 10: 지원·실험 범위를 내장 x86 3개 빌드(`2018`, `2022`, `2024`)와 x86 실험 빌드로만 기술하고 있어, 현재 운영 중인 서명된 온라인 검증 목록(`updates/verified-builds.json`, 한글 2020 `11.0.0.9172`)과 조건부 x64 프로파일러(`profiler\x64\HwpSaveHookProfiler.dll`) 구성을 반영하지 못함.
+     - 라인 21: `"3. ON이면 x86 프로파일러 경로와 CLSID를 자식 한글 프로세스에 전달합니다."`라고만 적혀 있으나, 실제 `SaveHookLauncher.BuildProfilerEnvironment`(`SaveHookLauncher.cs:233-260`)는 `COR_PROFILER_PATH_32`와(존재 시) `COR_PROFILER_PATH_64`를 함께 설정하고 64비트 대상일 때는 기본 `COR_PROFILER_PATH`도 x64 DLL로 지정함.
+     - 라인 22: 프로파일러가 `HwpFrame` 또는 `HwpEditorFrame`만 찾고 `compatible` 모드에서 토큰만 대조한다고 기술되어 있으나, 실제 코드(`HwpBuildInspector.cs:641-663`, `HwpSaveHookProfiler.cpp:515-558`)는 `Hwp` 네임스페이스 최상위 타입 전체 폴백 스캔(`targetFoundByScan`)과 `HWP_SAVEHOOK_TARGET_MVID` 모듈 MVID 대조까지 수행함.
+
+2. **`docs/superpowers/specs/2026-11-26-hwp-save-hook-rejit-handoff.md` (`README.md:164` 및 `private/save-hook/README.md:9`에서 링크됨)**
+   - **불일치 내용**:
+     - 라인 37: 한글 2024 `13.0.0.4288`에 대해 `"시험하지 않은 것: 새 문서의 첫 저장, 표·그림이 있는 서식 문서"`로 남아 있어, 2026-12-17 재시험 결과를 반영한 `README.md:68` 및 `docs/VERSION-COMPATIBILITY.md:168-182`와 상충함.
+     - 라인 7, 50, 54: 현재 CLI에 존재하지 않는 옛 명령어 `check-save`(`expected-output`, 현행 명령어는 `verify`)와 초기 빌드 수치(`실행 파일 40,448바이트`, `런처 테스트 24개`)가 현행 안내와의 구분 표시 없이 적혀 있음.
+
+3. **`docs/UX-REVIEW.md` (`README.md:163`, `docs/BUILD.md:68`에서 링크됨)**
+   - **불일치 내용**:
+     - 라인 54(§2.3 화면 구성)에는 `[저장 자가 진단…]`, `[빌드 정보 복사]`, 시작 메뉴 항목이 반영되어 있는 반면, 바로 아래 라인 59-70(§2.4 `UI와 CLI 연결` 표)에는 `self-test`, `approve-build`/`revoke-build`, `builds-refresh`, `shortcut --start-menu` 대응 관계가 누락되어 있음.
+
+4. **`docs/BUILD.md`의 CLI `self-test` 경로 선택 설명 공백**
+   - **불일치 내용**:
+     - `docs/BUILD.md:92`는 `plan`과 `launch`에 대해서만 `--hwp` 생략 시 GUI 저장 경로 대신 CLI 자동 탐지를 쓴다고 명시하고, 라인 116-129(`GUI 설정과 같은 명령` 표)에서는 같은 설정 파일을 공유한다고 설명하면서 `self-test`(라인 128)를 포함하고 있으나, 실제로는 `self-test`도 `--hwp` 생략 시 `hwp-path-preference.txt`를 무시함([ISSUE-005] 참조).
 
 ---
 
 ## 7. Recommended Fix Plan
 
-### 1단계: 즉시 수정 (난이도: 낮음, 상호 의존성 없음)
-1. **[ISSUE-001] `SaveSelfTest.Prepare` / `DeleteDiagnosticFiles` 읽기 전용 속성 처리**
-   - 작업: `File.Copy` 직후 `File.SetAttributes(copy, FileAttributes.Normal)` 및 예외 시 작업 폴더 정리, `DeleteDiagnosticFiles`에서 삭제 전 `ReadOnly` 해제.
-   - 예상 난이도: **낮음** (단일 파일 `SaveSelfTest.cs` ~20줄 + 회귀 테스트).
-2. **[ISSUE-004] `SaveSelfTest.GetDiagnosticFiles`에 한글 백업 파일(`.bak`) 허용**
-   - 작업: [ISSUE-001]과 같은 파일 `SaveSelfTest.cs`에서 `save-self-test.bak`(및 `~$save-self-test.hwp`)을 진단 산출물로 인정.
-   - 예상 난이도: **낮음** (ISSUE-001과 일괄 수정 권장).
-3. **[ISSUE-002] 시작 메뉴 바로가기 경로 `SpecialFolder.Programs` 전환 + 레거시 정리**
-   - 작업: `WindowsIntegration.GetStartMenuShortcutPath`를 `SpecialFolder.Programs`로 변경하고, 기존 `Start Menu` 루트 레거시 바로가기 조회/정리 호환 로직 추가.
-   - 예상 난이도: **낮음–중간** (기존 사용자 마이그레이션 호환 검증 포함).
-4. **[ISSUE-003] `HwpInstallations.ChoosePreferred` / `FindPreferred`에 `settingsDirectory`·`profilerDllPath` 전달**
-   - 작업: `HwpInstallations.cs`, `InstallDiagnostics.cs`, `LauncherCli.cs`, `SelfTestCommand.cs` 연동.
-   - 예상 난이도: **낮음**.
+제품 안정성과 영향도를 기준으로 다음과 같은 3단계 수정 순서(의존 순서 반영)를 권장한다.
 
-### 2단계: 안정성 개선 (난이도: 낮음–중간)
-5. **[ISSUE-005] TTL 음수 경과 시간 방어 및 다중 레코드 설정 RMW 직렬화**
-   - 작업: `LauncherWindowController.ShouldReuseNormalModeDecision` / `ShouldSkipCatalogRefresh` 하한 검사 추가 + `SaveHookSettings`의 `approved-builds.txt` / `seen-builds.txt` RMW 구간 로컬 뮤텍스 직렬화.
-   - 예상 난이도: **낮음–중간**.
-6. **[ISSUE-006] CLI `self-test` 자식 프로세스 stdout 혼입 방지**
-   - 작업: `SelfTestCommand`에 `--json-out FILE` 지원 또는 자식 `Hwp.exe` 표준 출력 분리/비동기 드레인 적용 후 실기(한글 2024) 검증.
-   - 예상 난이도: **중간** (`HncOfficeEngine.dll` 콘솔 출력 경로 실기 재검증 필요).
-7. **GUI 소폭 보강 및 문서 동기화 (DOC-1~DOC-4)**
-   - 작업: `[빌드 정보 복사]`의 `Unreadable` 오류 안내(`MainWindow.Builds.cs`), `MainWindow.Documents.cs:135` `cleanupWarning` 전달, `docs/VERSION-COMPATIBILITY.md`·`docs/PR-ISSUE-FOLLOWUP-2026-12-16.md` 불일치 정정.
-   - 예상 난이도: **낮음**.
+### 1단계: 즉시 수정 (P1 — 동시성·데이터/출력 무결성·연결 보호)
+1. **CLI 표준 출력 UTF-8 고정 (`[ISSUE-002]`, 난이도: 하)**
+   - `private/save-hook/launcher/Program.cs` 진입 시 `Console.OutputEncoding = new UTF8Encoding(false)`(필요 시 `Console.Error` 포함)를 설정하고 `CliTests.cs`의 프로세스 실행 헬퍼가 UTF-8로 표준 출력을 읽어 한글 원문 보존 여부를 검증하게 한다. 다른 CLI 테스트의 기반이 되므로 가장 먼저 적용한다.
+2. **파일 연결 자동 복구 가드 보강 (`[ISSUE-003]`, 난이도: 하)**
+   - `WindowsIntegration.NeedsAssociationRepair` 및 `RepairFileAssociation` 초입에서 `IsTemporaryInstallPath(launcherExePath)`와 `GetFileAssociationStatus(launcherExePath) is IntegrationStatus.PointsElsewhere or IntegrationStatus.OtherDefaultApp`을 차단한다.
+3. **온라인 검증 목록 즉석 갱신 직렬화 및 캐시 재계획 보강 (`[ISSUE-001]`, 난이도: 중)**
+   - `TransparentRunner.RunAsync`의 E-4 온라인 카탈로그 갱신·재계획을 `WithNormalModeLock`(또는 전용 카탈로그 잠금) 내부로 통합하여, 잠금 획득 직후 로컬 캐시 재계획(`ReplanAfterRefresh`)으로 선행 프로세스 갱신 여부를 먼저 확인한 뒤 미해결일 때만 갱신을 시도하도록 고친다. `MainWindow.RefreshBuildCatalogAsync`도 `changed` 플래그와 무관하게 캐시에 현재 빌드 해시가 존재하면 계획을 재평가하도록 맞춘다.
 
-### 3단계: 구조 개선 (난이도: 중간, 선택적 장기 과제)
-8. **GUI `Activated` / `RefreshIntegrationStatus` 비동기화 및 중복 병합**
-   - 작업: `Activated`의 `RefreshMode()` I/O·서명 검증을 백그라운드 `Task.Run`으로 이동하고 `RefreshIntegrationStatus()`의 동시 호출을 단일 직렬 큐 또는 최신 요청 병합으로 전환.
-   - 예상 난이도: **중간**.
-9. **한글 2020(`11.0.0.9172`) 실기 매트릭스 완결 및 내장 승격 검토 (기존 F-02~F-04)**
-   - 작업: 실기 설치본 확보 후 x86 확인, 전체 저장·내보내기 매트릭스 완료 후 `HwpBuildCatalog.Verified` 및 `Target.h` 승격 결정.
-   - 예상 난이도: **중간** (외부 실기 환경 의존).
+### 2단계: 안정성 및 사용성 정합화 (P2 — UI/CLI 상태 일치 및 중단 안내)
+4. **GUI `InstallationChoices` 선택 실패 시 경로·선택 복원 (`[ISSUE-004]`, 난이도: 하)**
+   - `SelectPath`가 새 `_plan`으로 전환되지 않고 종료(예외·시간 초과·후보 0개)될 때 `HwpPath.Text`와 `InstallationChoices.SelectedItem`을 기존 `_plan?.HwpPath`로 되돌려 접힌 `PathEditor` 때문에 `[한글 열기]`가 잠기지 않게 한다.
+5. **CLI `self-test`의 저장 경로 설정 연동 및 취소 처리 보강 (`[ISSUE-005]` + 기능 공백 1, 난이도: 중)**
+   - `SelfTestCommand`가 `--hwp` 미지정 시 `SaveHookSettings.ReadPathPreference(settings)`를 존중(누락 수동 경로는 fail-closed 오류 반환, 미선택 다중 설치본은 `--hwp` 요구)하도록 맞추고, GUI 자가 진단 취소 시 열린 임시 사본 창 닫기 안내와 CLI `Ctrl+C` 시 JSON 결과 기록을 보강한다.
+6. **`MainWindow` 초기 상태 문구 병합 및 백그라운드 덮어쓰기 방지 (기능 공백 3, 난이도: 하)**
+   - `Window_Loaded`에서 `ConsumeResult`와 `ShowConversionAlertsAsync` 문구를 `JoinStatus`로 함께 유지하고, 초기 `Scan()` 이후 사용자가 다른 작업을 실행해 상태 문구가 바뀐 경우 비동기 자동 `CheckForUpdate`가 `ActivityStatus.Text`를 덮어쓰지 않게(버튼 텍스트만 갱신) 세대 카운터로 보호한다.
+
+### 3단계: 구조·진단·문서 개선 (P3 — 격리 일관성 및 문서 동기화)
+7. **레지스트리 격리 접두사 전달 통일 및 CLI 진단 보완 (`[ISSUE-006]` + 기능 공백 2·4, 난이도: 하)**
+   - `FindHangulProgIds`/`IsHangulProgId`/`GetFileAssociationStatus`에 `classesPrefix` 전달을 일관화하고, `SavedFileInspector`에 `STG_E_LOCKVIOLATION`(`0x80030021`) 안내를 추가하며, `tools/inspect_format.py`의 UTF-8 출력 재설정 및 손상 컨테이너 예외 분류를 정리한다.
+8. **설계·검증·UX 문서 최신화 (§6 문서 불일치 4건, 난이도: 하)**
+   - `docs/superpowers/specs/*.md`(또는 상단 역사적 문서 고지 추가), `docs/UX-REVIEW.md` CLI 매핑 표, `docs/BUILD.md` `self-test` 설명을 `v1.7.7+` 실제 동작에 맞게 업데이트한다.
 
 ---
 
 ## 8. Test Recommendations
 
-| 구분 | 추가 권장 테스트 항목 | 목적 / 연결 이슈 |
-|---|---|---|
-| 단위 테스트 | `SaveSelfTest.Prepare` / `Discard` / `Prune` — `ReadOnly` 원본 `.hwp`, 사본 폴더 내 `save-self-test.bak` 동반, 무관 파일 보존 | ISSUE-001, ISSUE-004 회귀 고정 |
-| 단위 테스트 | `WindowsIntegration.GetStartMenuShortcutPath()`가 `SpecialFolder.Programs` 하위임을 검증 + 레거시 `Start Menu` 루트 `.lnk` 정리 검증 | ISSUE-002 회귀 고정 |
-| 단위 테스트 | `LauncherWindowController.ShouldReuseNormalModeDecision`·`ShouldSkipCatalogRefresh`의 음수 경과 시간(미래 타임스탬프 / 시계 역행) 거부 검증 | ISSUE-005 회귀 고정 |
-| 단위 / 통합 테스트 | `HwpInstallations.ChoosePreferred`·CLI `list`·`plan`에 `HWPSAVEHOOK_SETTINGS_DIR` 격리 폴더와 실제 기본 폴더의 온라인 카탈로그가 다를 때 격리 폴더만 반영되는지 검증 | ISSUE-003 회귀 고정 |
-| 동시성 테스트 | 다중 스레드/프로세스에서 서로 다른 SHA-256으로 `ApproveBuild` / `ObserveBuild`를 동시 호출했을 때 Lost Update 없이 모든 항목이 보존되는지 검증 | ISSUE-005 회귀 고정 |
-| 통합 / CLI 테스트 | stdout에 잡음 줄을 출력하는 스텁 `Hwp.exe`로 CLI `self-test` 실행 시 출력 stdout이 유효한 단일 JSON으로 파싱되는지 검증 | ISSUE-006 회귀 고정 |
-| 단위 / GUI 테스트 | `MainWindow.Builds` `[빌드 정보 복사]` 경로에 해당하는 `BuildReport`가 `HwpBuildKind.Unreadable`일 때 오류 상태를 명확히 구분하는지 검증 | 기능 공백 1 보강 |
-| 플랫폼별 / E2E 실기 | Windows 10/11 시작 메뉴 검색·"모든 앱"·작업 표시줄 고정 실기 확인, 한글 2020(`11.0.0.9172`) 실물 저장 매트릭스, 한글 2024 탐색기 더블클릭·COM 내보내기, UAC 승격/비승격 혼용 테스트 | ISSUE-002, F-02/F-03, OS 호환성 |
+기존 568개 테스트가 핵심 단위 로직과 파일 트랜잭션을 매우 촘촘히 검증하고 있으므로, 이번 감사에서 드러난 경계 조건 위주로 다음 테스트 추가를 권장한다.
+
+1. **동시성 테스트 (`TransparentRunnerTests.cs` / `AuditHardeningTests.cs`)**
+   - **다중 `--open` 온라인 카탈로그 갱신 경합**: 2~5개의 `TransparentRunner.RunAsync`를 동시 실행하고 첫 호출만 `TryRefreshCatalog`가 지연 후 캐시를 채우며 나머지 호출은 `false`(쿨다운 또는 `Store() == false`)를 받는 조건에서, 모든 호출이 확인 창(`ConfirmNormalMode`) 없이 후킹 실행되는지 검증.
+2. **인코딩·플랫폼별 CLI 통합 테스트 (`CliTests.cs`)**
+   - **비유니코드 코드페이지(`CP437`·`CP949`) 파이프/리다이렉션 테스트**: 자식 프로세스를 `cmd.exe /c "chcp 437 >nul & ..."`로 기동해 `status`, `builds-verify`, 한글 파일명 `verify` 출력 바이트가 BOM 없는 유효한 UTF-8 JSON이며 한글(`"한글"`, 한글 경로)이 `'?'` 없이 원문 그대로 파싱되는지 검증.
+3. **권한·격리·레지스트리 통합 테스트 (`IntegrationTests.cs` / `CliTests.cs`)**
+   - **`RepairFileAssociation` 가드 테스트**: `%TEMP%` 하위 런처 경로와 `OtherDefaultApp` 상태에서 각각 `NeedsAssociationRepair` 및 `RepairFileAssociation`이 `false`를 반환하고 격리 테스트 레지스트리를 수정하지 않는지 검증.
+   - **`HWPSAVEHOOK_CLASSES_PREFIX` 일관성 테스트**: 격리 접두사 환경에서 `status`의 `association` 값과 `associate on/off` 동작이 비한글 기본 앱 조건을 포함해 일치하는지 검증.
+4. **GUI 상태 전이 단위 테스트 (`UxFlowTests.cs` / `AuditHardeningTests.cs`)**
+   - 다중 설치본 드롭다운 전환 실패(타임아웃·경로 소실) 후 상태 복원 헬퍼 검증 및 `Window_Loaded`의 업데이트 결과 + 변환 경고 동시 존재 시 문구 병합 검증.
+5. **실기 E2E 수동 검증 (`docs/MANUAL-VERIFICATION.md` 보완)**
+   - 한글 2020 교육기관용(`11.0.0.9172`) 실설치 PC에서의 온라인 카탈로그 자동 수신, 탐색기 다중 문서 동시 열기, 새 문서/복합 서식/HWPX/COM 내보내기 매트릭스(`F-02`·`F-03`) 완수.
 
 ---
 
 ## 9. Final Assessment
 
-| 평가 영역 | 등급 | 근거 |
+| 평가 영역 | 등급 | 근거 요약 |
 |---|---|---|
-| **기능 정확성** | **상 (Good)** | PE/ECMA-335 IL 지문·추가 변환 경로 검사·카나리아 감시·내장/온라인 검증 목록이 런처와 C++ 프로파일러 양쪽에서 일관되게 이중 검증된다. 다만 시작 메뉴 경로(`SpecialFolder.StartMenu`), CLI 격리 시 자동 선택 불일치, 읽기 전용 자가 진단 실패가 확인되었다. |
-| **런타임 안정성** | **상 (Good)** | 프로세스 경합(`Local\HwpSaveHook.Launch`, `InstallChoice`, `Global\HwpSaveHook.Association`), 타임아웃(`InspectWithTimeoutAsync`), 워커 워치독, `DispatcherUnhandledException` 최후 방어선이 갖춰져 있으며 Critical/High 결함이 없다. |
-| **데이터 무결성** | **최상 (Strong)** | `Hwp.exe` 무수정, HWPX→HWP 덮어쓰기 금지 및 `publish-gate` 기반 게시, 설정 원자적 교체(`FileShare.Delete` + `ReplaceFileW` 재시도), 업데이트 백업·저널·`MoveFileEx(WRITE_THROUGH)`·자동 롤백이 견고하다. |
-| **오류 복구** | **최상 (Strong)** | 중단된 업데이트의 자동 복구 도우미 재기동·재시도 루프, 단일 EXE 자체 포함 복구, `assoc-backup.txt` `REG_EXPAND_SZ` 복원, ReJIT 실패 시 fail-safe 기본 실행이 체계적이다. 자가 진단 실패 시 고아 `ReadOnly` 사본 정리만 보완하면 된다. |
-| **호환성** | **양호 (Good)** | Windows 10/11 x64 및 `.NET Framework 4.8`(GUI) / `.NET 10`(CLI) 공용 코어 호환과 2018·2022·2024 내장 + 2020 온라인 지원이 잘 구성되어 있다. 시작 메뉴 `Programs` 표준 경로 준수([ISSUE-002])와 2020/2026 신규 빌드 실기 확보가 남은 과제다. |
-| **테스트 신뢰도** | **상 (Good)** | 외부 프레임워크 없는 552개 자동 테스트(동시성·트랜잭션 중단·서명·CLI·UX 문구 포함), net48 `--smoke` 불변조건 검사, x86/x64 네이티브 프로파일러 프로브가 모두 통과한다. 다만 `ReadOnly`/`.bak` 자가 진단, 시작 메뉴 표준 경로, `HWPSAVEHOOK_SETTINGS_DIR` 자동 선택 격리, 시계 역행 경계 테스트가 빠져 있다. |
+| **기능 정확성** | **우수** | ECMA-335 메타데이터·시그니처·순서 기반 IL 지문·우회 경로(`GetUniqueHwpxPath`/`ShowHwpxConvertedMessage`) 이중 검증과 네이티브 프로파일러 재검증이 일치하며, 내장 3종 빌드 및 합성 PE 변이 테스트를 모두 통과함. 다만 온라인 목록 빌드의 다중 문서 동시 열기 경합(`[ISSUE-001]`)과 CLI `self-test` 경로 설정 미반영(`[ISSUE-005]`) 보완이 필요함. |
+| **런타임 안정성** | **우수** | 모든 외부 파일·프로세스·네트워크 작업에 명시적 타임아웃(4초~2분), 워커 프로세스 격리(2.1분 워치독), 뮤텍스 직렬화(`AbandonedMutexException`·승격 ACL 충돌 방어 포함), UI `DispatcherUnhandledException` 안전망이 갖춰져 있음. 드롭다운 전환 실패 시 버튼 잠금(`[ISSUE-004]`) 등 국소 UI 상태 불일치만 존재함. |
+| **데이터 무결성** | **매우 우수** | 원본 바이너리 무수정, 자가 진단 사본 격리·`ReadOnly` 해제 정리, 내보내기 덮어쓰기 금지 및 `publish-gate` 원자적 게시, `FileShare.Delete` + `WriteSettingAtomic` 설정 교체, 단일 핸들 해시 검증 후 ZIP 추출 및 `MoveFileEx(WRITE_THROUGH)` 저널 트랜잭션으로 데이터 파괴 위험이 극히 낮음. |
+| **오류 복구** | **우수** | 중단된 업데이트 자동 감지·복구 도우미 재시도·열려던 문서 인수 전달, 1일 경과 고아 내보내기 정리, 14일/200개 실행 중인 한글 보존 로그 정리 등 복구 경로가 충실함. 다만 `%TEMP%` 실행 시 자동 연결 복구 차단(`[ISSUE-003]`)이 보강되어야 함. |
+| **호환성 및 인코딩** | **보통–양호** | Windows 10/11 x64 및 Windows 11 ARM64 에뮬레이션에서 GUI(`net48`), x86/x64 프로파일러, CLI(`net10.0-windows`) 모두 정상 동작함을 실측 확인했으나, CLI 표준 출력 UTF-8 미고정(`[ISSUE-002]`)으로 코드페이지(`CP949`/`CP437`)에 따라 파이프 JSON 호환성이 깨지는 문제가 있음. |
+| **테스트 신뢰도** | **우수** | 568개 자동 테스트(64회 바이트 변이 퍼징, 프로세스 강제 종료 업데이트 복구, 동시 읽기/교체 스트레스, `net48` `--smoke` 런타임 불변조건 포함)가 결정적으로 통과함. 다중 프로세스 카탈로그 갱신, 비ASCII CLI 코드페이지 출력, 자동 연결 복구 부정 사례 테스트만 보강하면 됨. |
 
-### 가장 먼저 수정할 문제 Top 3
-1. **[ISSUE-001]** `SaveSelfTest.Prepare` / `DeleteDiagnosticFiles`의 `ReadOnly` 파일 처리 보강 — 기관 환경에서 흔한 읽기 전용 `.hwp` 원본으로 자가 진단 시 즉시 실패하고 고아 문서 사본이 영구 잔류하는 문제를 해소한다(같은 파일의 [ISSUE-004] `.bak` 처리도 함께 수정 권장).
-2. **[ISSUE-002]** `WindowsIntegration.GetStartMenuShortcutPath`를 Windows 표준 `SpecialFolder.Programs`로 변경하고 기존 `Start Menu` 루트 레거시 바로가기 호환 정리 추가 — 안내된 Windows 검색·모든 앱·작업 표시줄 고정 기능이 실제 OS 규격대로 동작하게 한다.
-3. **[ISSUE-003]** `HwpInstallations.ChoosePreferred` / `FindPreferred`에 `settingsDirectory`(및 `profilerDllPath`) 전달 — `HWPSAVEHOOK_SETTINGS_DIR` 격리 환경에서 CLI `list`·`plan`·`launch`·`inspect`·`self-test`가 실제 사용자 온라인 카탈로그를 참조해 모순된 선택 결과를 내는 문제를 제거한다.
+### 가장 먼저 수정할 문제 (Top 3)
+1. **`[ISSUE-001]` 다중 문서 동시 열기(`--open`) 시 온라인 검증 목록 즉석 갱신 경합 수정** — 온라인 검증 목록 등록 빌드 사용자가 탐색기에서 여러 문서를 열 때 거짓 미지원 경고를 겪지 않도록 직렬화 및 캐시 재계획을 적용해야 한다.
+2. **`[ISSUE-002]` CLI(`hwp-save-hook`) 표준 출력 UTF-8 인코딩 고정** — 한국어 Windows(`CP949`) 파이프/파일 리다이렉션의 비표준 JSON 출력과 영문 환경(`CP437`)에서의 한글 `'?'` 손상을 즉시 차단해야 한다.
+3. **`[ISSUE-003]` 파일 연결 자동 복구(`RepairFileAssociation`)의 임시 폴더(`%TEMP%`) 및 비한글 기본 앱(`OtherDefaultApp`) 차단** — ZIP 미리보기 등 임시 경로 실행 시 사용자 레지스트리 연결이 임시 파일로 덮어써지거나 비한글 기본 앱 상태에서 부분 래핑·모순 안내가 발생하는 문제를 막아야 한다.

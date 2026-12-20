@@ -289,7 +289,10 @@ public static class WindowsIntegration
     /// 한글(Hwp.exe)로 문서를 여는 ProgId 전체. 다른 앱(HOP, 이음오피스 등)의 ProgId는 건드리지 않는다.
     /// 이미 런처로 감싼 ProgId도 포함한다.
     /// </summary>
-    public static IReadOnlyList<string> FindHangulProgIds()
+    public static IReadOnlyList<string> FindHangulProgIds() =>
+        FindHangulProgIds(DefaultClassesPrefix);
+
+    internal static IReadOnlyList<string> FindHangulProgIds(string classesPrefix)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new List<string>();
@@ -297,7 +300,7 @@ public static class WindowsIntegration
         {
             foreach (string progId in CandidateProgIds(extension))
             {
-                if (seen.Add(progId) && IsHangulProgId(progId)) result.Add(progId);
+                if (seen.Add(progId) && IsHangulProgId(progId, classesPrefix)) result.Add(progId);
             }
         }
         return result;
@@ -431,7 +434,7 @@ public static class WindowsIntegration
             if (status != IntegrationStatus.Disabled) return status;
         }
 
-        if (customProgId is null && classesSubKeyPrefix is null && mapped && !IsHangulProgId(progId))
+        if (customProgId is null && mapped && !IsHangulProgId(progId, prefix))
         {
             return IntegrationStatus.OtherDefaultApp;
         }
@@ -453,14 +456,20 @@ public static class WindowsIntegration
 
     /// <summary>
     /// 연동을 켠 뒤 한컴 업데이트·기본 앱 변경으로 감싸지지 않은 한글 ProgId가 생겼는지.
-    /// 다른 위치의 런처를 가리키는 연동은 사용자가 고를 일이므로 복구 대상에서 뺀다.
+    /// 임시 폴더 실행, 다른 위치의 런처를 가리키는 연동, 비한글 기본 앱 상태는 자동 복구 대상에서 뺀다.
     /// </summary>
-    public static bool NeedsAssociationRepair(string launcherExePath, string? settingsDirectory = null)
+    public static bool NeedsAssociationRepair(string launcherExePath, string? settingsDirectory = null) =>
+        NeedsAssociationRepair(launcherExePath, settingsDirectory, classesSubKeyPrefix: null);
+
+    internal static bool NeedsAssociationRepair(string launcherExePath, string? settingsDirectory, string? classesSubKeyPrefix)
     {
         if (!IsFileAssociationOptedIn(settingsDirectory)) return false;
-        if (GetFileAssociationStatus(launcherExePath) == IntegrationStatus.PointsElsewhere) return false;
-        return FindHangulProgIds().Any(progId =>
-            CommandNeedsRepair(ReadUserKeyDefault($@"{DefaultClassesPrefix}\{progId}\shell\open\command"), launcherExePath));
+        if (IsTemporaryInstallPath(launcherExePath)) return false;
+        if (GetFileAssociationStatus(launcherExePath, classesSubKeyPrefix) is IntegrationStatus.PointsElsewhere or IntegrationStatus.OtherDefaultApp)
+            return false;
+        string prefix = classesSubKeyPrefix ?? DefaultClassesPrefix;
+        return FindHangulProgIds(prefix).Any(progId =>
+            CommandNeedsRepair(ReadUserKeyDefault($@"{prefix}\{progId}\shell\open\command"), launcherExePath));
     }
 
     /// <summary>
@@ -477,11 +486,19 @@ public static class WindowsIntegration
 
     /// <summary>연동을 켜 둔 사용자에게서 풀린 연결을 다시 감싼다. 바꾼 것이 있으면 true.</summary>
     public static bool RepairFileAssociation(string launcherExePath, string? settingsDirectory = null) =>
+        RepairFileAssociation(launcherExePath, settingsDirectory, classesSubKeyPrefix: null);
+
+    internal static bool RepairFileAssociation(string launcherExePath, string? settingsDirectory, string? classesSubKeyPrefix) =>
         WithAssociationLock(() =>
         {
             if (!IsFileAssociationOptedIn(settingsDirectory) ||
-                GetFileAssociationStatus(launcherExePath) == IntegrationStatus.PointsElsewhere) return false;
-            return RepairAssociationCommands(launcherExePath, settingsDirectory, DefaultClassesPrefix, FindHangulProgIds());
+                IsTemporaryInstallPath(launcherExePath) ||
+                GetFileAssociationStatus(launcherExePath, classesSubKeyPrefix) is IntegrationStatus.PointsElsewhere or IntegrationStatus.OtherDefaultApp)
+            {
+                return false;
+            }
+            string prefix = classesSubKeyPrefix ?? DefaultClassesPrefix;
+            return RepairAssociationCommands(launcherExePath, settingsDirectory, prefix, FindHangulProgIds(prefix));
         });
 
     internal static bool RepairAssociationCommands(string launcherExePath, string? settingsDirectory,
@@ -530,13 +547,13 @@ public static class WindowsIntegration
         }
         else
         {
-            if (ShouldRejectAssociationForNonHangulDefault(hasMapping, IsHangulProgId(resolvedProgId)))
+            if (ShouldRejectAssociationForNonHangulDefault(hasMapping, IsHangulProgId(resolvedProgId, prefix)))
             {
                 throw new InvalidOperationException(
                     $".hwp 문서가 한글이 아닌 다른 앱({DescribeDefaultHwpApp() ?? resolvedProgId})에 연결돼 있어 더블클릭 연동을 켤 수 없습니다. " +
                     "Windows 설정 > 앱 > 기본 앱에서 .hwp를 한글로 지정한 뒤 다시 켜 주세요.");
             }
-            progIds.AddRange(FindHangulProgIds());
+            progIds.AddRange(FindHangulProgIds(prefix));
             if (progIds.Count == 0)
             {
                 progIds.Add(resolvedProgId);
@@ -664,7 +681,7 @@ public static class WindowsIntegration
         {
             targets.AddRange(backup);
             // 되돌리기 정보에 없지만 런처로 감싸진 한글 ProgId(이전 버전·정보 유실)도 정리한다.
-            foreach (string progId in FindHangulProgIds())
+            foreach (string progId in FindHangulProgIds(prefix))
             {
                 if (targets.Any(entry => string.Equals(entry.ProgId, progId, StringComparison.OrdinalIgnoreCase))) continue;
                 string? command = ReadUserKeyDefault($@"{prefix}\{progId}\shell\open\command");

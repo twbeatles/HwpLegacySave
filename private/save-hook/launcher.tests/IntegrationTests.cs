@@ -207,6 +207,28 @@ internal static class IntegrationTests
                 h.Check("assoc repair: disabling restores the latest unwrapped command", repaired &&
                     ReadRepairCommand(testProgId) == upgradedCommand);
 
+                // ISSUE-003 회귀: %TEMP% 임시 폴더 경로에서 실행된 런처는 자동 연결 복구를 수행하지 않는다.
+                string tempLauncherExe = Path.Combine(Path.GetTempPath(), "HwpSaveHookTempTest-" + Guid.NewGuid().ToString("N"), "HwpSaveHook.exe");
+                using (var command = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RepairKey(testProgId))!)
+                    command.SetValue(null, hncCommand);
+                WindowsIntegration.EnableFileAssociation(launcherExe, settingsDir, testRegistryRoot, testProgId, true);
+                using (var command = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RepairKey(testProgId), writable: true)!)
+                    command.SetValue(null, hncCommand);
+                h.Check("assoc repair: refuses automatic repair when running from a temporary folder",
+                    !WindowsIntegration.NeedsAssociationRepair(tempLauncherExe, settingsDir, testRegistryRoot) &&
+                    !WindowsIntegration.RepairFileAssociation(tempLauncherExe, settingsDir, testRegistryRoot) &&
+                    ReadRepairCommand(testProgId) == hncCommand);
+                WindowsIntegration.DisableFileAssociation(settingsDir, testRegistryRoot, testProgId);
+
+                // ISSUE-006 회귀: IsHangulProgId가 격리 레지스트리 접두사(classesPrefix)를 일관되게 적용한다.
+                string isolatedOnlyProgId = "HwpSaveHook.IsolatedOnly." + Guid.NewGuid().ToString("N");
+                using (var command = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RepairKey(isolatedOnlyProgId))!)
+                    command.SetValue(null, hncCommand);
+                h.Check("assoc isolation: IsHangulProgId honors the provided classesPrefix",
+                    WindowsIntegration.IsHangulProgId(isolatedOnlyProgId, testRegistryRoot) &&
+                    !WindowsIntegration.IsHangulProgId(isolatedOnlyProgId));
+                Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree($@"{testRegistryRoot}\{isolatedOnlyProgId}", false);
+
                 // 다른 앱이 그 사이 명령을 바꿨으면 끌 때 덮어쓰지 않는다.
                 const string foreignCommand = @"""C:\Other\Viewer.exe"" ""%1""";
                 WindowsIntegration.EnableFileAssociation(launcherExe, settingsDir, testRegistryRoot, testProgId, hasExistingSystemMapping: true);

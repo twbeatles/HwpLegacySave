@@ -250,6 +250,20 @@ internal static class UxFlowTests
                 fields["additionalConversionPath"] == "none" &&
                 text.Contains("launcherVersion: 1.7.5") && text.Contains("additionalConversionPath: none"));
         }
+
+        // 기능 공백 1·3 회귀: 시작 안내 병합, 백그라운드 업데이트 상태 덮어쓰기 방지, 자가 진단 취소 안내.
+        {
+            string combined = LauncherWindowController.ComposeStartupNotice("변환 감지됨", "업데이트 완료", "빌드 변경됨");
+            h.Check("ux: startup notice preserves conversion alert, update outcome and build change together",
+                combined.Contains("변환 감지됨") && combined.Contains("업데이트 완료") && combined.Contains("빌드 변경됨"));
+            h.Check("ux: background update check does not overwrite status after another user action",
+                LauncherWindowController.ShouldApplyBackgroundUpdateStatus(userInitiated: false, busy: false, keepStatus: false, startGeneration: 1, currentGeneration: 1) &&
+                !LauncherWindowController.ShouldApplyBackgroundUpdateStatus(userInitiated: false, busy: false, keepStatus: false, startGeneration: 1, currentGeneration: 2) &&
+                LauncherWindowController.ShouldApplyBackgroundUpdateStatus(userInitiated: true, busy: true, keepStatus: true, startGeneration: 1, currentGeneration: 2));
+            h.Check("ux: self-test cancel message reminds the user to close the opened copy window",
+                LauncherWindowController.SelfTestCanceledMessage.Contains("한글 창") &&
+                LauncherWindowController.SelfTestCanceledMessage.Contains("닫아"));
+        }
         return Task.CompletedTask;
     }
 }
