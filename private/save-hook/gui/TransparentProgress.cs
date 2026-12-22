@@ -79,6 +79,7 @@ internal sealed class TransparentProgress
                 },
             },
         };
+        Theme.Apply(_window);
         // 사용자가 창을 닫으면 다시 띄우지 않는다(닫힌 창은 Show할 수 없다).
         _window.Closed += (_, _) =>
         {

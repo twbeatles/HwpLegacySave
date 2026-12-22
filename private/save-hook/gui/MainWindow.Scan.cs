@@ -98,10 +98,11 @@ public partial class MainWindow
                 bool preserveMultipleChoices = false;
                 try
                 {
-                    ActivityStatus.Text = "지정한 경로를 확인하는 중입니다.";
+                    SetStatus("지정한 경로를 확인하는 중입니다.");
                     var (matches, plan) = await HwpInstallations.InspectWithTimeoutAsync(token =>
                     {
                         var paths = HwpInstallations.ResolveInput(input, token);
+                        InstallationNames.Load(paths);
                         return (paths, paths.Count == 1 ? CreatePlan(paths[0]) : null);
                     });
                     if (plan is null)
@@ -116,9 +117,9 @@ public partial class MainWindow
                         {
                             HwpPath.Text = input;
                         }
-                        ActivityStatus.Text = matches.Count == 0
+                        SetStatus(matches.Count == 0
                             ? LauncherWindowController.FormatPathNotFound(input, _plan)
-                            : "이 위치에 한글이 여러 개 있습니다. 위 목록에서 사용할 한글을 고르세요.";
+                            : "이 위치에 한글이 여러 개 있습니다. 위 목록에서 사용할 한글을 고르세요.", StatusKind.Warning);
                         return;
                     }
 
@@ -128,7 +129,7 @@ public partial class MainWindow
                     _pathEditorOpen = false;
                     ShowPlan(plan, manual: true);
                     planCommitted = true;
-                    ShowStatusWithBuildNotice("이 한글을 사용합니다. 바탕화면 아이콘과 문서 더블클릭에도 적용됩니다.");
+                    ShowStatusWithBuildNotice("이 한글을 사용합니다. 바탕화면 아이콘과 문서 더블클릭에도 적용됩니다.", StatusKind.Success);
                 }
                 finally
                 {
@@ -173,7 +174,7 @@ public partial class MainWindow
         {
             await RunOperation(async () =>
             {
-                ActivityStatus.Text = "설치된 한글을 탐색하는 중입니다.";
+                SetStatus("설치된 한글을 찾는 중입니다.");
                 string? stored;
                 bool automatic;
                 try
@@ -210,6 +211,7 @@ public partial class MainWindow
                 var (paths, plan, needsChoice) = await HwpInstallations.InspectWithTimeoutAsync(token =>
                 {
                     var found = HwpInstallations.FindAll(token);
+                    InstallationNames.Load(found);
                     bool needsChoice = stored is null && HwpInstallations.RequiresPathChoice(found, automatic);
                     string? preferred = stored is null && !needsChoice ? HwpInstallations.ChoosePreferred(found, token) : null;
                     return (found, manual ?? (preferred is null ? null : CreatePlan(preferred)), needsChoice);
@@ -218,7 +220,7 @@ public partial class MainWindow
                 ShowPaths(paths, plan?.HwpPath, showSingleCandidate: missingManual);
                 if (missingManual)
                 {
-                    ActivityStatus.Text = "전에 고른 한글을 찾지 못했습니다(삭제·이동됐을 수 있습니다). 위 목록에서 다시 고르거나 [자동 선택]을 누르세요.";
+                    SetStatus("전에 고른 한글을 찾지 못했습니다(삭제·이동됐을 수 있습니다). 위 목록에서 다시 고르거나 [자동 선택]을 누르세요.", StatusKind.Warning);
                     return;
                 }
 
@@ -230,15 +232,17 @@ public partial class MainWindow
                     return;
                 }
                 if (manual is null && automatic) SaveHookSettings.TryWriteDetectedPath(plan?.HwpPath);
+                RunningHangulState running = await Task.Run(HangulProcesses.GetState);
+                StatusKind kind = StatusKinds.ForScan(_modeAvailable, _useHook, plan, running);
                 string status = plan is null
                     ? "한글을 찾지 못했습니다. [폴더 선택…]으로 한글 설치 폴더를 고르거나 Hwp.exe 경로를 붙여넣고 Enter를 누르세요."
                     : !_modeAvailable
                         // 설정 파일이 손상돼 켜짐/꺼짐을 모르면 [한글 열기]가 잠긴다. "준비됐습니다"라고 하지 않는다.
                         ? "HWP 저장 고정 설정을 읽지 못해 한글 열기를 잠갔습니다. 위 스위치를 눌러 켜거나 끄면 다시 열 수 있습니다."
-                        : DescribeRunningHangul(await Task.Run(HangulProcesses.GetState))
+                        : DescribeRunningHangul(running)
                           ?? $"준비됐습니다. [{LauncherWindowController.GetLaunchButtonLabel(_useHook, plan)}]를 누르세요.";
                 // 빌드 변경 안내는 ShowPlan에서 준비만 하고, 마지막 상태 문구와 함께 보여 준 뒤 확인 처리한다.
-                _scanBuildNotice = ShowStatusWithBuildNotice(status);
+                _scanBuildNotice = ShowStatusWithBuildNotice(status, kind);
             });
         }
 
@@ -272,7 +276,7 @@ public partial class MainWindow
                 _observation = null;
                 _logPath = null;
                 LogButton.Visibility = Visibility.Collapsed;
-                ProfilingStatus.Visibility = Visibility.Collapsed;
+                ClearProfilingStatus();
             }
             _plan = plan;
             _isManualPath = manual;

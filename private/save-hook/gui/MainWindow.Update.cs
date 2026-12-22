@@ -37,27 +37,28 @@ public partial class MainWindow
         {
             if (!UpdateInstaller.IsConfigured)
             {
-                if (userInitiated) ActivityStatus.Text = "이 빌드에는 업데이트 서명 키가 없어 자동 업데이트를 사용할 수 없습니다.";
+                if (userInitiated) SetStatus("이 빌드에는 업데이트 서명 키가 없어 자동 업데이트를 사용할 수 없습니다.", StatusKind.Warning);
                 return;
             }
 
             // 시작 시 자동 확인은 다른 버튼을 잠그지 않는다(오프라인이면 요청 시한까지 걸릴 수 있다).
             if (_checkingUpdate)
             {
-                if (userInitiated) ActivityStatus.Text = "이미 새 버전을 확인하는 중입니다.";
+                if (userInitiated) SetStatus("이미 새 버전을 확인하는 중입니다.");
                 return;
             }
             int startGeneration = _operationGeneration;
             async Task Check(CancellationToken token)
             {
                 _checkingUpdate = true;
-                if (userInitiated) ActivityStatus.Text = "새 버전을 확인하는 중입니다.";
+                if (userInitiated) SetStatus("새 버전을 확인하는 중입니다.");
                 try
                 {
                     UpdateManifest? manifest = await Task.Run(() => UpdateInstaller.Check(token));
                     token.ThrowIfCancellationRequested();
                     _pendingUpdate = manifest;
                     UpdateButton.Content = manifest is null ? "업데이트 확인" : $"{FormatVersion(manifest.Version)} 설치";
+                    UpdateButton.SetResourceReference(StyleProperty, manifest is null ? "SmallButton" : "SmallPrimaryButton");
                     if (!LauncherWindowController.ShouldApplyBackgroundUpdateStatus(
                             userInitiated, _busy, keepStatus, startGeneration, _operationGeneration))
                     {
@@ -65,11 +66,11 @@ public partial class MainWindow
                     }
                     if (manifest is not null)
                     {
-                        ActivityStatus.Text = $"새 버전 {FormatVersion(manifest.Version)}이 있습니다. '{UpdateButton.Content}'를 눌러 설치하세요.";
+                        SetStatus($"새 버전 {FormatVersion(manifest.Version)}이 있습니다. 아래 [{UpdateButton.Content}]를 눌러 설치하세요.");
                     }
                     else if (userInitiated)
                     {
-                        ActivityStatus.Text = "현재 최신 버전입니다.";
+                        SetStatus("현재 최신 버전입니다.", StatusKind.Success);
                     }
                 }
                 catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
@@ -79,7 +80,7 @@ public partial class MainWindow
                     if (LauncherWindowController.ShouldApplyBackgroundUpdateStatus(
                             userInitiated: false, _busy, keepStatus, startGeneration, _operationGeneration))
                     {
-                        ActivityStatus.Text = $"업데이트 정보를 확인할 수 없습니다. {error.Message}";
+                        SetStatus($"업데이트 정보를 확인할 수 없습니다. {error.Message}", StatusKind.Warning);
                     }
                 }
                 catch (Exception error) when (!userInitiated && error is IOException or InvalidDataException or FormatException
@@ -91,7 +92,7 @@ public partial class MainWindow
                 catch (Exception error) when (error is InvalidDataException or FormatException
                                               or System.Security.Cryptography.CryptographicException)
                 {
-                    ActivityStatus.Text = $"업데이트 정보를 확인할 수 없습니다. {error.Message}";
+                    SetStatus($"업데이트 정보를 확인할 수 없습니다. {error.Message}", StatusKind.Warning);
                 }
                 finally { _checkingUpdate = false; }
             }
@@ -108,25 +109,24 @@ public partial class MainWindow
                 launcher, UpdateInstaller.CanWrite, UpdateInstaller.CountOtherLauncherProcesses);
             if (preflight.Outcome != UpdatePreflightOutcome.Ready)
             {
-                ActivityStatus.Text = preflight.Message ?? "자동 업데이트를 진행할 수 없습니다.";
+                SetStatus(preflight.Message ?? "자동 업데이트를 진행할 수 없습니다.", StatusKind.Warning);
                 if (preflight.OpenReleasesPage) OpenUrl(UpdateInstaller.ReleasesUrl);
                 return;
             }
 
-            var answer = MessageBox.Show(this,
-                $"버전 {FormatVersion(manifest.Version)}을 내려받아 설치합니다.\n설치 중 런처가 닫혔다가 다시 열립니다. 열려 있는 한글은 먼저 저장하고 닫아 주세요.",
-                "한글 HWP 저장 런처 업데이트", MessageBoxButton.OKCancel, MessageBoxImage.Information);
-            if (answer != MessageBoxResult.OK) return;
+            if (!LauncherDialog.Confirm(this, $"버전 {FormatVersion(manifest.Version)}을 설치할까요?",
+                    "새 버전을 내려받아 설치합니다. 설치 중 런처가 닫혔다가 다시 열립니다. 열려 있는 한글은 먼저 저장하고 닫아 주세요.",
+                    StatusKind.Info, "설치")) return;
 
             bool launched = false;
             await RunCancellableOperation(async token =>
             {
                 if (SaveHookLauncher.IsHangulRunningInSession())
                 {
-                    ActivityStatus.Text = "한글이 실행 중입니다. 문서를 저장하고 한글을 닫은 뒤 다시 시도하세요.";
+                    SetStatus("한글이 실행 중입니다. 문서를 저장하고 한글을 닫은 뒤 다시 시도하세요.", StatusKind.Warning);
                     return;
                 }
-                ActivityStatus.Text = "새 버전을 내려받는 중입니다.";
+                SetStatus("새 버전을 내려받는 중입니다.");
                 string work = await Task.Run(() => UpdateInstaller.Stage(manifest, token));
                 token.ThrowIfCancellationRequested();
                 using Process helper = UpdateInstaller.LaunchHelper(work, installDir, launcher, relaunch: true);
@@ -134,6 +134,10 @@ public partial class MainWindow
             });
             if (launched) Application.Current.Shutdown();
         }
+
+        private void Help_Click(object sender, RoutedEventArgs e) => OpenUrl(UpdateInstaller.HelpUrl);
+
+        private void Report_Click(object sender, RoutedEventArgs e) => OpenUrl(UpdateInstaller.ReportUrl);
 
         private void OpenUrl(string url)
         {
@@ -143,7 +147,7 @@ public partial class MainWindow
             }
             catch (Exception error) when (error is Win32Exception or InvalidOperationException)
             {
-                ActivityStatus.Text += $" ({url})";
+                AppendStatus($"페이지를 열지 못했습니다. 브라우저에서 직접 여세요: {url}");
             }
         }
 
@@ -193,21 +197,22 @@ public partial class MainWindow
             const string repairedNotice = "한컴 업데이트 등으로 풀려 있던 문서 더블클릭 연동을 다시 연결했습니다.";
             if (repaired && !_busy && !ActivityStatus.Text.Contains(repairedNotice))
             {
-                ActivityStatus.Text = LauncherWindowController.JoinStatus(ActivityStatus.Text, repairedNotice);
+                AppendStatus(repairedNotice);
             }
 
-            _shortcutState = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetDesktopShortcutPath(), launcherExe);
+            (_shortcutState, _shortcutIsLegacy) = WindowsIntegration.GetDesktopShortcutStatus(launcherExe);
             _startMenuState = WindowsIntegration.GetStartMenuShortcutStatus(launcherExe);
             _assocState = WindowsIntegration.GetFileAssociationStatus(launcherExe);
             bool optedIn = WindowsIntegration.IsFileAssociationOptedIn();
 
             ShortcutButton.Content = _shortcutState switch
             {
+                IntegrationStatus.Enabled when _shortcutIsLegacy => "이름 바꾸기",
                 IntegrationStatus.Enabled => "삭제",
                 IntegrationStatus.PointsElsewhere => "다시 만들기",
                 _ => "만들기"
             };
-            ShortcutStatus.Text = LauncherWindowController.DescribeShortcut(_shortcutState, WindowsIntegration.DefaultShortcutName);
+            ShortcutStatus.Text = LauncherWindowController.DescribeShortcut(_shortcutState, WindowsIntegration.DefaultShortcutName, _shortcutIsLegacy);
 
             StartMenuButton.Content = _startMenuState switch
             {
@@ -216,7 +221,7 @@ public partial class MainWindow
                 _ => "만들기"
             };
             StartMenuStatus.Text = LauncherWindowController.DescribeStartMenuShortcut(_startMenuState);
-            StartMenuStatus.Foreground = (System.Windows.Media.Brush)FindResource(
+            StartMenuStatus.SetResourceReference(TextBlock.ForegroundProperty,
                 _startMenuState == IntegrationStatus.PointsElsewhere ? "Warn" : "Muted");
 
             _isUpdatingUi = true;
@@ -233,46 +238,46 @@ public partial class MainWindow
             AssocStatus.Text = LauncherWindowController.DescribeAssociation(_assocState, optedIn, _useHook,
                 _assocState == IntegrationStatus.OtherDefaultApp ? WindowsIntegration.DescribeDefaultHwpApp() : null);
             // 스위치가 ON이어도 실제로 동작하지 않는 상태는 경고색으로 구분한다.
-            AssocStatus.Foreground = (System.Windows.Media.Brush)FindResource(
+            AssocStatus.SetResourceReference(TextBlock.ForegroundProperty,
                 LauncherWindowController.AssociationNeedsAttention(_assocState) ? "Warn" : "Muted");
-            ShortcutStatus.Foreground = (System.Windows.Media.Brush)FindResource(
+            ShortcutStatus.SetResourceReference(TextBlock.ForegroundProperty,
                 _shortcutState == IntegrationStatus.PointsElsewhere ? "Warn" : "Muted");
         }
 
         private bool ConfirmTemporaryLaunch(string launcherExe)
         {
             if (!WindowsIntegration.IsTemporaryInstallPath(launcherExe)) return true;
-            return MessageBox.Show(this,
-                    LauncherWindowController.TemporaryLaunchWarning + "\n\n그래도 계속할까요?",
-                    Title, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+            return LauncherDialog.Confirm(this, "임시 폴더에서 실행 중입니다", LauncherWindowController.TemporaryLaunchWarning,
+                StatusKind.Warning, "그래도 계속", cancelIsDefault: true);
         }
 
         private void Shortcut_Click(object sender, RoutedEventArgs e)
         {
             if (_busy) return;
             _operationGeneration++;
-            string shortcutPath = WindowsIntegration.GetDesktopShortcutPath();
+            bool remove = _shortcutState == IntegrationStatus.Enabled && !_shortcutIsLegacy;
             string launcherExe = WindowsIntegration.GetCurrentLauncherExecutablePath();
 
             try
             {
-                if (_shortcutState != IntegrationStatus.Enabled && !ConfirmTemporaryLaunch(launcherExe)) return;
+                if (!remove && !ConfirmTemporaryLaunch(launcherExe)) return;
 
-                if (_shortcutState == IntegrationStatus.Enabled)
+                if (remove)
                 {
-                    WindowsIntegration.RemoveShortcut(shortcutPath);
-                    ActivityStatus.Text = "바탕화면 아이콘을 삭제했습니다.";
+                    WindowsIntegration.RemoveOwnedShortcut(WindowsIntegration.GetDesktopShortcutPath(),
+                        WindowsIntegration.GetLegacyDesktopShortcutPath(), launcherExe);
+                    SetStatus("바탕화면 아이콘을 삭제했습니다.", StatusKind.Success);
                 }
                 else
                 {
-                    WindowsIntegration.CreateShortcut(shortcutPath, launcherExe, _plan?.HwpPath);
-                    ActivityStatus.Text = $"바탕화면에 '{Path.GetFileNameWithoutExtension(WindowsIntegration.DefaultShortcutName)}' 아이콘을 만들었습니다. " +
-                        (_useHook ? "누르면 HWP 저장 고정이 적용된 한글이 열립니다." : "지금은 HWP 저장 고정이 꺼져 있어 기본 동작대로 열립니다.");
+                    WindowsIntegration.CreateDesktopShortcut(launcherExe, _plan?.HwpPath);
+                    SetStatus($"바탕화면에 '{Path.GetFileNameWithoutExtension(WindowsIntegration.DefaultShortcutName)}' 아이콘을 만들었습니다. " +
+                        (_useHook ? "누르면 HWP 저장 고정이 적용된 한글이 열립니다." : "지금은 HWP 저장 고정이 꺼져 있어 기본 동작대로 열립니다."), StatusKind.Success);
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or System.Runtime.InteropServices.COMException)
             {
-                ActivityStatus.Text = $"바탕화면 아이콘을 처리하지 못했습니다. {error.Message}";
+                SetStatus($"바탕화면 아이콘을 처리하지 못했습니다. {error.Message}", StatusKind.Error);
             }
 
             RefreshIntegrationStatus();
@@ -289,20 +294,20 @@ public partial class MainWindow
             {
                 if (_startMenuState == IntegrationStatus.Enabled)
                 {
-                    WindowsIntegration.RemoveOwnedStartMenuShortcut(
+                    WindowsIntegration.RemoveOwnedShortcut(
                         shortcutPath, WindowsIntegration.GetLegacyStartMenuShortcutPath(), launcherExe);
-                    ActivityStatus.Text = "시작 메뉴 항목을 삭제했습니다.";
+                    SetStatus("시작 메뉴 항목을 삭제했습니다.", StatusKind.Success);
                 }
                 else
                 {
                     if (!ConfirmTemporaryLaunch(launcherExe)) return;
                     WindowsIntegration.CreateStartMenuShortcut(launcherExe, _plan?.HwpPath);
-                    ActivityStatus.Text = "시작 메뉴에 '한글 (HWP 저장)'을 만들었습니다. Windows 검색에서 찾아 열 수 있고, 우클릭으로 작업 표시줄에 고정할 수 있습니다.";
+                    SetStatus("시작 메뉴에 '한글 (HWP 저장)'을 만들었습니다. Windows 검색에서 찾아 열 수 있고, 우클릭으로 작업 표시줄에 고정할 수 있습니다.", StatusKind.Success);
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or System.Runtime.InteropServices.COMException)
             {
-                ActivityStatus.Text = $"시작 메뉴 항목을 처리하지 못했습니다. {error.Message}";
+                SetStatus($"시작 메뉴 항목을 처리하지 못했습니다. {error.Message}", StatusKind.Error);
             }
 
             RefreshIntegrationStatus();
@@ -321,7 +326,7 @@ public partial class MainWindow
 
             await RunOperation(async () =>
             {
-                ActivityStatus.Text = "한글 문서 더블클릭 연동을 바꾸는 중입니다.";
+                SetStatus("한글 문서 더블클릭 연동을 바꾸는 중입니다.");
                 try
                 {
                     await Task.Run(() =>
@@ -329,16 +334,16 @@ public partial class MainWindow
                         if (enable) WindowsIntegration.EnableFileAssociation(launcherExe);
                         else WindowsIntegration.DisableFileAssociation();
                     });
-                    ActivityStatus.Text = enable
+                    SetStatus(enable
                         ? (_useHook
                             ? "이제 탐색기에서 한글 문서를 더블클릭해도 HWP 저장 고정이 적용됩니다."
                             : "더블클릭 연동을 켰습니다. 'HWP 저장 고정'이 꺼져 있어 지금은 기본 동작대로 열립니다.")
-                        : "더블클릭 연동을 껐습니다. 한글 문서는 원래 한글 설정대로 열립니다.";
+                        : "더블클릭 연동을 껐습니다. 한글 문서는 원래 한글 설정대로 열립니다.", StatusKind.Success);
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
                                               or SecurityException or InvalidOperationException or ArgumentException)
                 {
-                    ActivityStatus.Text = $"더블클릭 연동을 바꾸지 못했습니다. {error.Message}";
+                    SetStatus($"더블클릭 연동을 바꾸지 못했습니다. {error.Message}", StatusKind.Error);
                 }
                 RefreshIntegrationStatus();
             });

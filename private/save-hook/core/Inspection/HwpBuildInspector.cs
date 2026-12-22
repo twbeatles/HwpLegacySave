@@ -256,6 +256,22 @@ public static class HwpBuildInspector
         };
     }
 
+    /// <summary>설치본 목록에 보일 이름(제품명과 파일 버전). 읽지 못하면 "한글".</summary>
+    internal static string DescribeInstallation(string path)
+    {
+        try
+        {
+            string? version = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion;
+            string name = DescribeProduct(version) ?? "한글";
+            return string.IsNullOrWhiteSpace(version) ? name : $"{name} ({version!.Trim()})";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+                                      or NotSupportedException or System.Security.SecurityException)
+        {
+            return "한글";
+        }
+    }
+
     /// <summary>
     /// 기관용 HWPX 강제 저장 코드의 흔적. 한글 2022는 Hwp.exe와 HncOfficeModule.dll에 있다.
     /// 메서드 이름이 바뀌어도 전환 안내(ShowHwpxConvertedMessage, 리소스 키 IDS_HwpxConvertDoneMsg)가 남으면 찾는다.

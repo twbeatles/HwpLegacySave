@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="한글 HWP 저장 런처">
+  <path fill="#2B6BE4" d="M15 3H39L55 19V55A6 6 0 0 1 49 61H15A6 6 0 0 1 9 55V9A6 6 0 0 1 15 3Z"/>
+  <path fill="#A9C7FA" d="M39 3L55 19H39Z"/>
+  <path fill="none" stroke="#FFFFFF" stroke-width="4.5" d="M26.25 34V29.0a5.75 5.75 0 0 1 11.5 0V34"/>
+  <rect fill="#FFFFFF" x="20" y="33" width="24" height="18" rx="3.5"/>
+  <circle fill="#2B6BE4" cx="32.0" cy="42.0" r="2.6"/>
+</svg>

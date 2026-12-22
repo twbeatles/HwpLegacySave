@@ -33,6 +33,8 @@ public static class UpdateInstaller
     public const string PublicKeyBase64 = "Z5SS5CCrMI3dgiRXhkvklUf1YByUaBg3hgjoqf5Gy6V+QdX+b3pRj+h3BYbjLf/yYznNW/MXaQjlSEw4wGVFOw==";
 
     public const string DefaultManifestUrl = "https://raw.githubusercontent.com/twbeatles/HwpLegacySave/main/updates/latest.json";
+    public const string HelpUrl = "https://github.com/twbeatles/HwpLegacySave#readme";
+    public const string ReportUrl = "https://github.com/twbeatles/HwpLegacySave/issues/new?template=build-report.yml";
     public const string ReleasesUrl = "https://github.com/twbeatles/HwpLegacySave/releases/latest";
     public const string ManifestUrlVariable = "HWPSAVEHOOK_UPDATE_MANIFEST_URL";
 

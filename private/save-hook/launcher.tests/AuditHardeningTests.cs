@@ -59,7 +59,12 @@ internal static class AuditHardeningTests
                 if (!child.HasExited) child.Kill();
                 child.WaitForExit(5000);
             }
-            HangulProcesses.ModuleLookupResult lookup = HangulProcesses.LookupModule(exitedPid, HangulProcesses.ProfilerModuleName, out _);
+            // 종료 직후에는 백신 등이 핸들을 쥐고 있어 PID가 잠시 남고 다른 오류가 날 수 있다. 정리될 때까지 기다려 판정한다.
+            HangulProcesses.ModuleLookupResult lookup;
+            var reaped = System.Diagnostics.Stopwatch.StartNew();
+            while ((lookup = HangulProcesses.LookupModule(exitedPid, HangulProcesses.ProfilerModuleName, out _))
+                   != HangulProcesses.ModuleLookupResult.ProcessExited && reaped.ElapsedMilliseconds < 5000)
+                System.Threading.Thread.Sleep(50);
             h.Check("process lookup: an exited PID reports ProcessExited instead of Unavailable",
                 lookup == HangulProcesses.ModuleLookupResult.ProcessExited);
         }
@@ -575,13 +580,37 @@ internal static class AuditHardeningTests
 
                 // 타 런처 소유의 레거시 바로가기는 보존하고, 자사 소유만 삭제한다.
                 WindowsIntegration.CreateShortcut(legacyLink, launcherB);
-                bool removedOwnedOnly = WindowsIntegration.RemoveOwnedStartMenuShortcut(programsLink, legacyLink, launcherA) &&
+                bool removedOwnedOnly = WindowsIntegration.RemoveOwnedShortcut(programsLink, legacyLink, launcherA) &&
                                         !File.Exists(programsLink) && File.Exists(legacyLink);
-                bool removedLegacyB = WindowsIntegration.RemoveOwnedStartMenuShortcut(programsLink, legacyLink, launcherB) &&
+                bool removedLegacyB = WindowsIntegration.RemoveOwnedShortcut(programsLink, legacyLink, launcherB) &&
                                       !File.Exists(legacyLink);
 
                 h.Check("start menu: detects legacy root shortcut, migrates on create, and removes only owned shortcuts",
                     legacyStatus == IntegrationStatus.Enabled && migrated && removedOwnedOnly && removedLegacyB);
+
+                // 바탕화면 아이콘 이름 변경(한글 2022 → 버전 없는 이름).
+                string desktopLink = Path.Combine(dir, "Desktop", WindowsIntegration.DefaultShortcutName);
+                string oldDesktopLink = Path.Combine(dir, "Desktop", WindowsIntegration.LegacyDesktopShortcutName);
+                WindowsIntegration.CreateShortcut(oldDesktopLink, launcherA);
+                bool oldNameWorks = WindowsIntegration.GetDesktopShortcutStatusAt(desktopLink, oldDesktopLink, launcherA)
+                    == (IntegrationStatus.Enabled, true);
+                WindowsIntegration.CreateDesktopShortcutAt(desktopLink, oldDesktopLink, launcherA);
+                bool renamed = File.Exists(desktopLink) && !File.Exists(oldDesktopLink) &&
+                    WindowsIntegration.GetDesktopShortcutStatusAt(desktopLink, oldDesktopLink, launcherA) == (IntegrationStatus.Enabled, false);
+                h.Check("desktop shortcut: an old-name icon still counts as enabled and is renamed on request", oldNameWorks && renamed);
+
+                WindowsIntegration.CreateShortcut(oldDesktopLink, launcherB);
+                WindowsIntegration.CreateDesktopShortcutAt(desktopLink, oldDesktopLink, launcherA);
+                bool staleReplaced = !File.Exists(oldDesktopLink);
+                string otherApp = Path.Combine(dir, "Other.exe");
+                File.WriteAllBytes(otherApp, [0]);
+                WindowsIntegration.CreateShortcut(oldDesktopLink, otherApp);
+                WindowsIntegration.CreateDesktopShortcutAt(desktopLink, oldDesktopLink, launcherA);
+                h.Check("desktop shortcut: replaces a moved launcher's old icon but keeps an unrelated file with that name",
+                    staleReplaced && File.Exists(oldDesktopLink));
+                h.Check("desktop shortcut: delete leaves the unrelated file in place",
+                    WindowsIntegration.RemoveOwnedShortcut(desktopLink, oldDesktopLink, launcherA) &&
+                    !File.Exists(desktopLink) && File.Exists(oldDesktopLink));
             }
             finally
             {

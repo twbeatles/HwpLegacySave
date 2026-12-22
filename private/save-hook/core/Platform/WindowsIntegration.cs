@@ -35,7 +35,9 @@ public sealed record ShortcutInfo(string TargetPath, string Arguments, string Ic
 #endif
 public static class WindowsIntegration
 {
-    public const string DefaultShortcutName = "한글 2022 (HWP 저장).lnk";
+    public const string DefaultShortcutName = "한글 (HWP 저장).lnk";
+    /// <summary>v1.7.8까지 쓰던 바탕화면 아이콘 이름. 한글 버전과 관계없이 2022로 만들어졌다.</summary>
+    public const string LegacyDesktopShortcutName = "한글 2022 (HWP 저장).lnk";
     private const string DefaultClassesPrefix = @"Software\Classes";
     private const string DefaultFallbackProgId = "Hwp.Document.120";
     private const string WrapperFlag = "--open";
@@ -74,6 +76,41 @@ public static class WindowsIntegration
     public static string GetDesktopShortcutPath() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), DefaultShortcutName);
 
+    internal static string GetLegacyDesktopShortcutPath() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), LegacyDesktopShortcutName);
+
+    /// <summary>바탕화면 아이콘 상태. 새 이름을 먼저 보고, 없으면 예전 이름의 상태와 함께 <c>Legacy</c>를 true로 돌려준다.</summary>
+    public static (IntegrationStatus Status, bool Legacy) GetDesktopShortcutStatus(string launcherExePath) =>
+        GetDesktopShortcutStatusAt(GetDesktopShortcutPath(), GetLegacyDesktopShortcutPath(), launcherExePath);
+
+    internal static (IntegrationStatus Status, bool Legacy) GetDesktopShortcutStatusAt(
+        string shortcutPath, string legacyShortcutPath, string launcherExePath)
+    {
+        IntegrationStatus current = GetShortcutStatus(shortcutPath, launcherExePath);
+        if (current != IntegrationStatus.Disabled) return (current, false);
+        IntegrationStatus legacy = GetShortcutStatus(legacyShortcutPath, launcherExePath);
+        return (legacy, legacy != IntegrationStatus.Disabled);
+    }
+
+    /// <summary>
+    /// 새 이름으로 바탕화면 아이콘을 만들고, 런처가 예전 이름으로 만든 아이콘은 지운다. 같은 이름을 덮어쓰던 때처럼
+    /// 옮기거나 지운 다른 위치의 런처를 가리키는 것도 바꾼다. 런처 바로가기가 아닌 파일은 남긴다.
+    /// </summary>
+    public static void CreateDesktopShortcut(string launcherExePath, string? hwpExePath = null) =>
+        CreateDesktopShortcutAt(GetDesktopShortcutPath(), GetLegacyDesktopShortcutPath(), launcherExePath, hwpExePath);
+
+    internal static void CreateDesktopShortcutAt(string shortcutPath, string legacyShortcutPath,
+        string launcherExePath, string? hwpExePath = null)
+    {
+        CreateShortcut(shortcutPath, launcherExePath, hwpExePath);
+        if (ReadShortcut(legacyShortcutPath) is ShortcutInfo legacy &&
+            legacy.Arguments.Trim().Equals(WrapperFlag, StringComparison.OrdinalIgnoreCase) &&
+            legacy.TargetPath.EndsWith("\\" + LauncherExecutableName, StringComparison.OrdinalIgnoreCase))
+        {
+            RemoveShortcut(legacyShortcutPath);
+        }
+    }
+
     /// <summary>E-6: 시작 메뉴 바로가기 경로(Windows 10/11 표준 Programs 폴더). 버전 표기 없이 고정한다.</summary>
     public static string GetStartMenuShortcutPath(string? shortcutName = null) =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),
@@ -110,8 +147,8 @@ public static class WindowsIntegration
         }
     }
 
-    /// <summary>표준 Programs 폴더와 레거시 Start Menu 루트에서 이 런처 소유의 바로가기를 삭제한다.</summary>
-    internal static bool RemoveOwnedStartMenuShortcut(string shortcutPath, string legacyShortcutPath, string launcherExePath)
+    /// <summary>현재 위치와 예전 위치(시작 메뉴 루트, 바탕화면의 예전 이름)에서 이 런처 소유의 바로가기를 삭제한다.</summary>
+    internal static bool RemoveOwnedShortcut(string shortcutPath, string legacyShortcutPath, string launcherExePath)
     {
         bool removed = false;
         if (File.Exists(shortcutPath) && GetShortcutStatus(shortcutPath, launcherExePath) == IntegrationStatus.Enabled)

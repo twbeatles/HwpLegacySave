@@ -42,11 +42,11 @@ public partial class MainWindow
         {
             if (_plan is not LaunchPlan plan || plan.ActualSha256 is not string sha) return;
             bool revoke = plan.ApprovedBuild;
-            if (!revoke && MessageBox.Show(this,
-                    "이 한글 빌드는 검증 목록에 없지만 같은 방식이 통하는 구조입니다.\n" +
-                    "이 빌드에만 HWP 저장 고정을 시도할까요? 한글이 다시 업데이트되면 새 빌드는 다시 묻습니다.\n\n" +
+            if (!revoke && !LauncherDialog.Confirm(this, "이 빌드에 HWP 저장 고정을 시도할까요?",
+                    "이 한글 빌드는 검증 목록에 없지만 같은 방식이 통하는 구조입니다. " +
+                    "이 빌드에만 적용하며, 한글이 다시 업데이트되면 새 빌드는 다시 묻습니다.\n\n" +
                     "중요한 문서는 먼저 백업하고, 처음 한 번은 [저장 자가 진단…]으로 결과를 확인하세요.",
-                    Title, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK)
+                    StatusKind.Warning, "실험 적용", cancelIsDefault: true))
             {
                 return;
             }
@@ -58,16 +58,15 @@ public partial class MainWindow
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
             {
-                ActivityStatus.Text = $"설정을 저장하지 못했습니다. {error.Message}";
+                SetStatus($"설정을 저장하지 못했습니다. {error.Message}", StatusKind.Error);
                 return;
             }
 
             if (!await RefreshPlanAsync(plan.HwpPath)) return;
-            ActivityStatus.Text = revoke
-                ? "이 빌드의 실험 적용을 취소했습니다."
-                : _plan?.Hooked == true
-                    ? "이 빌드에 HWP 저장 고정을 시도합니다. 처음 저장한 뒤 [저장 자가 진단…]이나 [저장 파일 형식 확인]으로 결과를 꼭 확인하세요."
-                    : "이 빌드를 승인했지만 HWP 저장 고정을 적용할 수 없습니다. 위 안내를 확인하세요.";
+            if (revoke) SetStatus("이 빌드의 실험 적용을 취소했습니다.");
+            else if (_plan?.Hooked == true)
+                SetStatus("이 빌드에 HWP 저장 고정을 시도합니다. 처음 저장한 뒤 [저장 자가 진단…]이나 [저장 파일 형식 확인]으로 결과를 꼭 확인하세요.");
+            else SetStatus("이 빌드를 승인했지만 HWP 저장 고정을 적용할 수 없습니다. 위 안내를 확인하세요.", StatusKind.Warning);
         }
 
         /// <summary>표시할 빌드 변경 안내(경로, SHA-256, 문구). 사용자에게 보인 뒤 확인 처리한다.</summary>
@@ -90,21 +89,21 @@ public partial class MainWindow
             if (previous is null) return;
             string text = LauncherWindowController.DescribeBuildChange(previous, plan);
             _buildNotice = (plan.HwpPath, sha, text);
-            ActivityStatus.Text = text;
+            SetStatus(text);
         }
 
         /// <summary>
         /// 준비된 빌드 변경 안내를 상태 문구 앞에 붙이고 확인 처리한다. 붙인 안내를 돌려준다
         /// (시작할 때 뒤이은 업데이트 결과·변환 경고 문구에도 다시 붙인다).
         /// </summary>
-        private string? ShowStatusWithBuildNotice(string status)
+        private string? ShowStatusWithBuildNotice(string status, StatusKind kind = StatusKind.Info)
         {
             if (_buildNotice is not var (path, sha, text))
             {
-                ActivityStatus.Text = status;
+                SetStatus(status, kind);
                 return null;
             }
-            ActivityStatus.Text = LauncherWindowController.JoinStatus(text, status);
+            SetStatus(LauncherWindowController.JoinStatus(text, status), kind);
             _buildNotice = null;
             SaveHookSettings.AcknowledgeBuildChange(path, sha);
             return text;
@@ -123,7 +122,7 @@ public partial class MainWindow
                     return message;
                 });
                 if (text is null) return false;
-                ActivityStatus.Text = LauncherWindowController.JoinStatus(text, buildNotice);
+                SetStatus(LauncherWindowController.JoinStatus(text, buildNotice), StatusKind.Warning);
                 return true;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
@@ -179,7 +178,7 @@ public partial class MainWindow
             if (!string.Equals(current.HwpPath, hwpPath, StringComparison.OrdinalIgnoreCase)) return;
             if (await RefreshPlanAsync(current.HwpPath) && _plan is { Hooked: true, DistributedBuild: not null })
             {
-                ActivityStatus.Text = "온라인 검증 목록이 갱신돼 이 한글에도 HWP 저장 고정을 적용할 수 있게 됐습니다.";
+                SetStatus("온라인 검증 목록이 갱신돼 이 한글에도 HWP 저장 고정을 적용할 수 있게 됐습니다.", StatusKind.Success);
             }
         }
 
@@ -193,12 +192,12 @@ public partial class MainWindow
                 CheckFileExists = true
             };
             if (picker.ShowDialog(this) != true) return;
-            if (MessageBox.Show(this,
+            if (!LauncherDialog.Confirm(this, "저장 자가 진단",
                     "고른 문서의 복사본을 HWP 저장 고정으로 엽니다. 원본 문서는 바뀌지 않습니다.\n\n" +
                     "1. 열려 있는 한글을 모두 닫아 주세요.\n" +
                     "2. 복사본이 열리면 내용을 조금 고친 뒤 [저장](Ctrl+S)합니다.\n" +
-                    "3. 한글을 닫으면 결과를 자동으로 판정합니다.\n\n시작할까요?",
-                    Title, MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.OK) != MessageBoxResult.OK)
+                    "3. 한글을 닫으면 결과를 자동으로 판정합니다.",
+                    StatusKind.Info, "진단 시작"))
             {
                 return;
             }
@@ -206,7 +205,7 @@ public partial class MainWindow
             string source = picker.FileName;
             await RunCancellableOperation(async token =>
             {
-                ActivityStatus.Text = "자가 진단을 준비하는 중입니다.";
+                SetStatus("자가 진단을 준비하는 중입니다.");
                 // 자가 진단은 스위치와 관계없이 HWP 저장 고정으로 연다. 적용할 수 없는 빌드면 그 사유를 알린다.
                 LaunchPlan plan = await HwpInstallations.InspectWithTimeoutAsync(_ => CreatePlan(selected.HwpPath),
                     cancellationToken: token);
@@ -222,7 +221,7 @@ public partial class MainWindow
                     else
                     {
                         SelfTestSnapshot snapshot = await Task.Run(() => SaveSelfTest.Prepare(source), token);
-                        ActivityStatus.Text = "자가 진단 중입니다. 열린 한글에서 내용을 조금 고쳐 저장(Ctrl+S)한 뒤 한글을 닫아 주세요.";
+                        SetStatus("자가 진단 중입니다. 열린 한글에서 내용을 조금 고쳐 저장(Ctrl+S)한 뒤 한글을 닫아 주세요.");
                         try
                         {
                             outcome = await SaveSelfTest.RunAsync(plan, snapshot, AppDomain.CurrentDomain.BaseDirectory, token);
@@ -230,31 +229,31 @@ public partial class MainWindow
                         catch (OperationCanceledException) when (token.IsCancellationRequested)
                         {
                             if (!_shutdown.IsCancellationRequested)
-                                ActivityStatus.Text = LauncherWindowController.SelfTestCanceledMessage;
+                                SetStatus(LauncherWindowController.SelfTestCanceledMessage, StatusKind.Warning);
                             return;
                         }
                     }
                 }
                 catch (HangulAlreadyRunningException)
                 {
-                    ActivityStatus.Text = "한글이 이미 실행 중이라 자가 진단을 시작하지 않았습니다. 한글을 모두 닫은 뒤 다시 시도하세요.";
+                    SetStatus("한글이 이미 실행 중이라 자가 진단을 시작하지 않았습니다. 한글을 모두 닫은 뒤 다시 시도하세요.", StatusKind.Warning);
                     return;
                 }
                 // N-1: 미등록 compatible 빌드에서 통과하면 검증 제보를 안내한다. 내장·온라인 검증 빌드는 제외한다.
                 if (outcome.Passed && plan.Build?.HasCompatibleTarget == true && plan.DistributedBuild is null)
                 {
-                    ActivityStatus.Text = $"저장 자가 진단: {outcome.Message}\n" +
-                        "이 결과를 제보하면 검증 목록에 추가할 수 있습니다. [빌드 정보 복사]로 복사해 알려주세요.";
+                    SetStatus($"저장 자가 진단: {outcome.Message}\n" +
+                        "이 결과를 제보하면 검증 목록에 추가할 수 있습니다. [빌드 정보 복사]로 복사해 알려주세요.", StatusKind.Success);
                 }
                 else
                 {
-                    ActivityStatus.Text = $"저장 자가 진단: {outcome.Message}";
+                    SetStatus($"저장 자가 진단: {outcome.Message}", StatusKinds.For(outcome));
                 }
                 if (!outcome.Passed && outcome.Verdict != SelfTestVerdict.NotSaved)
                 {
-                    MessageBox.Show(this, outcome.Message + (outcome.EvidencePath is null ? ""
+                    LauncherDialog.Notify(this, "저장 자가 진단 결과", outcome.Message + (outcome.EvidencePath is null ? ""
                             : $"\n\n확인한 파일: {outcome.EvidencePath}\n(자가 진단 사본은 {SaveSelfTest.Retention.Days}일 뒤 다음 진단 때 자동으로 지웁니다.)"),
-                        Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                        StatusKinds.For(outcome));
                 }
             });
         }
@@ -264,12 +263,12 @@ public partial class MainWindow
             if (_busy) return;
             if (_plan is not LaunchPlan selected)
             {
-                ActivityStatus.Text = "먼저 사용할 한글을 찾은 뒤 [빌드 정보 복사]를 누르세요.";
+                SetStatus("먼저 사용할 한글을 찾은 뒤 [빌드 정보 복사]를 누르세요.", StatusKind.Warning);
                 return;
             }
             await RunCancellableOperation(async token =>
             {
-                ActivityStatus.Text = "빌드 정보를 준비하는 중입니다.";
+                SetStatus("빌드 정보를 준비하는 중입니다.");
                 try
                 {
                     (string? text, string? readError) = await HwpInstallations.InspectWithTimeoutAsync<(string? Text, string? Error)>(_ =>
@@ -299,7 +298,7 @@ public partial class MainWindow
                     token.ThrowIfCancellationRequested();
                     if (text is null)
                     {
-                        ActivityStatus.Text = $"한글 실행 파일을 읽지 못해 빌드 정보를 복사하지 못했습니다. ({readError})";
+                        SetStatus($"한글 실행 파일을 읽지 못해 빌드 정보를 복사하지 못했습니다. ({readError})", StatusKind.Error);
                         return;
                     }
                     try
@@ -310,14 +309,15 @@ public partial class MainWindow
                                                               System.Runtime.InteropServices.COMException)
                     {
                         // 다른 프로그램이 클립보드를 잡고 있으면 SetText가 실패한다. async void 크래시 대신 안내한다.
-                        ActivityStatus.Text = "클립보드를 지금 사용하지 못했습니다. 다른 프로그램의 복사가 끝나면 다시 [빌드 정보 복사]를 눌러주세요.";
+                        SetStatus("클립보드를 지금 사용하지 못했습니다. 다른 프로그램의 복사가 끝나면 다시 [빌드 정보 복사]를 눌러주세요.", StatusKind.Warning);
                         return;
                     }
-                    ActivityStatus.Text = "빌드 정보를 클립보드에 복사했습니다. 설치 경로는 포함되지 않았습니다. 이슈에 붙여 넣으면 검증 목록 추가에 씁니다.";
+                    SetStatus("빌드 정보를 클립보드에 복사했습니다. 설치 경로는 포함되지 않았습니다. 이슈에 붙여 넣으면 검증 목록 추가에 씁니다.",
+                        StatusKind.Success, "제보 페이지 열기", () => OpenUrl(UpdateInstaller.ReportUrl));
                 }
                 catch (TimeoutException)
                 {
-                    ActivityStatus.Text = "빌드 정보 확인이 지연됐습니다. 한글 파일을 읽을 수 있는지 확인한 뒤 다시 시도하세요.";
+                    SetStatus("빌드 정보 확인이 지연됐습니다. 한글 파일을 읽을 수 있는지 확인한 뒤 다시 시도하세요.", StatusKind.Error);
                 }
             });
         }

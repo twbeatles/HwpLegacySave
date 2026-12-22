@@ -123,7 +123,7 @@ public partial class MainWindow
                 _useHook = selected;
                 _modeAvailable = true;
                 // 먼저 일반 안내를 보이고, 열려 있는 한글 상태를 확인하면 다음 행동까지 담은 안내로 바꾼다.
-                ActivityStatus.Text = LauncherWindowController.FormatSaveModeToggled(selected, _plan);
+                SetStatus(LauncherWindowController.FormatSaveModeToggled(selected, _plan), StatusKinds.ForModeToggled(selected, _plan, running: null));
                 if (_plan is not null) RefreshBuildStatus();
                 // 더블클릭 연동 문구는 저장 고정 상태를 반영한다.
                 RefreshIntegrationStatus();
@@ -133,7 +133,7 @@ public partial class MainWindow
                 _isUpdatingUi = true;
                 try { ModeSwitch.IsChecked = _useHook; }
                 finally { _isUpdatingUi = false; }
-                ActivityStatus.Text = $"HWP 저장 고정 설정을 저장하지 못했습니다. {error.Message}";
+                SetStatus($"HWP 저장 고정 설정을 저장하지 못했습니다. {error.Message}", StatusKind.Error);
                 UpdateButtons();
                 return;
             }
@@ -148,7 +148,7 @@ public partial class MainWindow
             }
             // 그 사이 스위치를 다시 바꿨거나 다른 작업이 문구를 바꿨으면 덮지 않는다.
             if (_useHook != selected || _busy || ActivityStatus.Text != toggledText) return;
-            ActivityStatus.Text = LauncherWindowController.FormatSaveModeToggled(selected, _plan, running);
+            SetStatus(LauncherWindowController.FormatSaveModeToggled(selected, _plan, running), StatusKinds.ForModeToggled(selected, _plan, running));
         }
 
         private async void CompatChanged(object sender, RoutedEventArgs e)
@@ -167,15 +167,15 @@ public partial class MainWindow
                 _isUpdatingUi = true;
                 try { CompatSwitch.IsChecked = _allowCompatible; }
                 finally { _isUpdatingUi = false; }
-                ActivityStatus.Text = $"설정을 저장하지 못했습니다. {error.Message}";
+                SetStatus($"설정을 저장하지 못했습니다. {error.Message}", StatusKind.Error);
                 return;
             }
 
             if (_plan is LaunchPlan current && !await RefreshPlanAsync(current.HwpPath)) return;
 
-            ActivityStatus.Text = selected
+            SetStatus(selected
                 ? "검증 목록에 없는 한글에도 HWP 저장 고정을 시도합니다. 저장한 뒤 [저장 파일 형식 확인]으로 결과를 꼭 확인하세요."
-                : "검증된 한글에서만 HWP 저장 고정을 적용합니다.";
+                : "검증된 한글에서만 HWP 저장 고정을 적용합니다.");
         }
 
         private async Task Start()
@@ -183,7 +183,7 @@ public partial class MainWindow
             if (_plan is not LaunchPlan selected) return;
             await RunOperation(async () =>
             {
-                ActivityStatus.Text = "한글을 시작하는 중입니다.";
+                SetStatus("한글을 시작하는 중입니다.");
                 // 창을 열어 둔 사이 다른 런처에서 경로나 모드를 바꿨을 수 있다.
                 bool expectedMode = _useHook;
                 bool expectedCompatible = _allowCompatible;
@@ -220,7 +220,7 @@ public partial class MainWindow
                 if (precheck.Outcome == LaunchPrecheckOutcome.NeedsReview)
                 {
                     ShowPlan(plan, wasManual);
-                    ActivityStatus.Text = "선택한 한글의 상태가 바뀌어 HWP 저장 고정 적용 여부가 달라졌습니다. 위 안내를 확인한 뒤 다시 누르세요.";
+                    SetStatus("선택한 한글의 상태가 바뀌어 HWP 저장 고정 적용 여부가 달라졌습니다. 위 안내를 확인한 뒤 다시 누르세요.", StatusKind.Warning);
                     return;
                 }
 
@@ -231,19 +231,20 @@ public partial class MainWindow
                     () => SaveHookLauncher.Launch(plan, profilerLog: log)));
                 _observation?.Cancel();
                 _observation = null;
-                ProfilingStatus.Visibility = Visibility.Collapsed;
+                ClearProfilingStatus();
                 if (log is null)
                 {
                     using (process)
                     {
-                        ActivityStatus.Text = await Task.Run(() => process.WaitForExit(300))
+                        bool exited = await Task.Run(() => process.WaitForExit(300));
+                        SetStatus(exited
                             ? "시작한 한글이 바로 종료됐습니다. 이미 열린 한글 창이 있으면 그 창을 확인하세요."
-                            : "한글을 열었습니다(HWP 저장 고정 없이).";
+                            : "한글을 열었습니다(HWP 저장 고정 없이).", exited ? StatusKind.Warning : StatusKind.Info);
                     }
                     return;
                 }
 
-                ActivityStatus.Text = "한글이 시작됐습니다.";
+                SetStatus("한글이 시작됐습니다.");
                 SetProfilingStatus("HWP 저장 고정 적용을 확인하는 중입니다.");
                 var observation = new CancellationTokenSource();
                 _observation = observation;
@@ -280,14 +281,16 @@ public partial class MainWindow
                     await RejitLog.WaitForConversionAsync(process, log, targetToken, observation.Token) &&
                     _observation == observation && !observation.IsCancellationRequested)
                 {
+                    // 같은 문구를 두 줄로 반복하지 않게 상태 안내에만 보인다. [실행 로그 열기]는 남긴다.
                     ShowRejitStatus(RejitStatus.ConversionObserved, log);
-                    ActivityStatus.Text = LauncherWindowController.ConversionObservedMessage;
+                    ClearProfilingStatus();
+                    SetStatus(LauncherWindowController.ConversionObservedMessage, StatusKind.Error);
                 }
             }
             catch (OperationCanceledException) when (observation.IsCancellationRequested) { }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)
             {
-                if (_observation == observation) SetProfilingStatus($"HWP 저장 고정 상태를 확인하지 못했습니다. {error.Message}");
+                if (_observation == observation) SetProfilingStatus($"HWP 저장 고정 상태를 확인하지 못했습니다. {error.Message}", StatusKind.Warning);
             }
             finally { EndObservation(process, observation); }
         }
@@ -299,16 +302,10 @@ public partial class MainWindow
             process.Dispose();
         }
 
-        private void SetProfilingStatus(string message)
-        {
-            ProfilingStatus.Text = message;
-            ProfilingStatus.Visibility = Visibility.Visible;
-        }
-
         private void ShowRejitStatus(RejitStatus status, string log)
         {
             _logPath = File.Exists(log) ? log : null;
             LogButton.Visibility = _logPath is null ? Visibility.Collapsed : Visibility.Visible;
-            SetProfilingStatus(LauncherWindowController.FormatRejitStatus(status));
+            SetProfilingStatus(LauncherWindowController.FormatRejitStatus(status), StatusKinds.For(status));
         }
 }

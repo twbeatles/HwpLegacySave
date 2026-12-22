@@ -40,6 +40,7 @@ public partial class App : Application
                 var window = new MainWindow(smoke: true);
                 if (window.VerifyButton.Visibility != Visibility.Visible)
                     throw new InvalidOperationException("File format verification is hidden at startup.");
+                Theme.CheckResources();
                 new TransparentProgress(Dispatcher, TimeSpan.FromSeconds(2)).Close();
                 // TransparentRunner.RunAsync의 ConfigureAwait(false) 이후 스레드풀(MTA)에서
                 // UI 스레드(STA)로 마샬링해 InstallationChoiceWindow를 생성할 수 있는지 검증한다.
@@ -47,6 +48,7 @@ public partial class App : Application
                 await Task.Run(() => interaction.InvokeOnUi(() =>
                 {
                     _ = new InstallationChoiceWindow(["Hwp 2022", "Hwp 2024"]);
+                    _ = new LauncherDialog("확인", "본문", StatusKind.Warning, ["실행", "취소"], defaultButton: 1);
                     return true;
                 }));
                 VerifyNetFrameworkRuntimeInvariants();
@@ -252,50 +254,48 @@ public partial class App : Application
             finally { progress?.Resume(); }
         }
 
-        public (bool Confirmed, string? SelectedPath) ChooseInstallation(IReadOnlyList<string> choices) =>
-            InvokeOnUi(() =>
+        public (bool Confirmed, string? SelectedPath) ChooseInstallation(IReadOnlyList<string> choices)
+        {
+            InstallationNames.Load(choices);
+            return InvokeOnUi(() =>
             {
                 var choice = new InstallationChoiceWindow(choices);
                 if (choice.ShowDialog() != true) return (false, (string?)null);
                 return (true, choice.SelectedPath);
             });
+        }
 
         public NormalModeChoice ConfirmNormalMode(string detail, bool canTryThisBuild) =>
             InvokeOnUi(() =>
             {
                 // 예: 한컴 자동 업데이트로 Hwp.exe 빌드가 바뀐 경우. 조용히 일반 모드로 열면 HWPX로 저장된다.
-                string intro = "선택한 한글에는 지금 HWP 저장 고정을 적용할 수 없습니다.\n" +
-                               "그대로 열어 저장하면 HWPX(.hwpx)로 바뀔 수 있습니다.\n\n" +
-                               $"사유: {detail}\n\n";
+                const string heading = "이 한글에는 HWP 저장 고정을 적용할 수 없습니다";
+                string intro = $"그대로 열어 저장하면 HWPX(.hwpx)로 바뀔 수 있습니다.\n\n사유: {detail}";
                 if (!canTryThisBuild)
                 {
-                    return MessageBox.Show(
-                        intro + "고정 없이 열까요? 자세한 상태는 한글 HWP 저장 런처(HwpSaveHook.exe)에서 볼 수 있습니다.",
-                        Title, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK
+                    return LauncherDialog.Confirm(null, heading,
+                        intro + "\n\n자세한 상태는 한글 HWP 저장 런처(HwpSaveHook.exe)에서 볼 수 있습니다.",
+                        StatusKind.Warning, "고정 없이 열기", cancelIsDefault: true)
                         ? NormalModeChoice.OpenNormal
                         : NormalModeChoice.Cancel;
                 }
 
                 // 구조 판정은 통과한 빌드다. 이 빌드(SHA-256)에만 실험 적용을 승인할 수 있다.
-                MessageBoxResult answer = MessageBox.Show(
-                    intro +
-                    "[예] 이 빌드에 실험 적용: 이 한글 빌드에만 HWP 저장 고정을 시도합니다. 처음 저장한 뒤 형식을 꼭 확인하세요.\n" +
-                    "[아니요] 고정 없이 열기\n[취소] 열지 않기",
-                    Title, MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
-                return answer switch
+                return LauncherDialog.Ask(null, heading,
+                    intro + "\n\n[이 빌드에 실험 적용]은 이 한글 빌드에만 HWP 저장 고정을 시도합니다. 처음 저장한 뒤 형식을 꼭 확인하세요.",
+                    StatusKind.Warning, ["이 빌드에 실험 적용", "고정 없이 열기", "취소"], defaultButton: 2) switch
                 {
-                    MessageBoxResult.Yes => NormalModeChoice.TryThisBuild,
-                    MessageBoxResult.No => NormalModeChoice.OpenNormal,
+                    0 => NormalModeChoice.TryThisBuild,
+                    1 => NormalModeChoice.OpenNormal,
                     _ => NormalModeChoice.Cancel,
                 };
             });
 
         public bool ConfirmUnverifiedRunning(string reason) =>
-            InvokeOnUi(() =>
-                MessageBox.Show(
-                    $"{reason}\n이 문서는 그 한글 창에서 열리므로 저장하면 HWPX(.hwpx)로 바뀔 수 있습니다.\n" +
-                    "안전하게 쓰려면 [아니요]를 누르고 한글을 모두 닫은 뒤 문서를 다시 여세요.\n\n그래도 지금 열까요?",
-                    Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes);
+            InvokeOnUi(() => LauncherDialog.Confirm(null, "저장하면 HWPX로 바뀔 수 있습니다",
+                $"{reason}\n\n이 문서는 이미 열려 있는 한글 창에서 열립니다. " +
+                "안전하게 쓰려면 [취소]를 누르고 한글을 모두 닫은 뒤 문서를 다시 여세요.",
+                StatusKind.Warning, "그래도 열기", cancelIsDefault: true));
     }
 
     private async Task<int> RunTransparentAsync(string[] forwardedArgs)
@@ -316,8 +316,8 @@ public partial class App : Application
         }
         if (result.NoticeMessage is not null)
         {
-            MessageBox.Show(result.NoticeMessage, result.NoticeTitle ?? Title,
-                MessageBoxButton.OK, result.ExitCode == 1 ? MessageBoxImage.Error : MessageBoxImage.Warning);
+            LauncherDialog.Notify(null, result.NoticeTitle ?? Title, result.NoticeMessage,
+                result.ExitCode == 1 ? StatusKind.Error : StatusKind.Warning);
         }
         return result.ExitCode;
     }

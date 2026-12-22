@@ -128,8 +128,11 @@ internal static class LauncherWindowController
             : null;
 
     /// <summary>바탕화면 바로가기 상태 문구.</summary>
-    public static string DescribeShortcut(IntegrationStatus state, string shortcutName) => state switch
+    public static string DescribeShortcut(IntegrationStatus state, string shortcutName, bool legacyName = false) => state switch
     {
+        IntegrationStatus.Enabled when legacyName =>
+            $"예전 이름 '{Path.GetFileNameWithoutExtension(WindowsIntegration.LegacyDesktopShortcutName)}' 아이콘을 쓰고 있습니다. " +
+            $"[이름 바꾸기]를 누르면 '{Path.GetFileNameWithoutExtension(shortcutName)}'으로 바뀝니다.",
         IntegrationStatus.Enabled =>
             $"바탕화면에 '{Path.GetFileNameWithoutExtension(shortcutName)}' 아이콘이 있습니다. 누르면 런처 창 없이 한글이 열립니다.",
         IntegrationStatus.PointsElsewhere =>
@@ -349,6 +352,10 @@ internal static class LauncherWindowController
     public static string FormatBatchExportProgress(int currentIndex, int totalCount) =>
         $"HWP 파일로 변환하는 중입니다 ({currentIndex + 1}/{totalCount}). 한글에서 파일 접근을 물으면 허용하세요.";
 
+    /// <summary>창에 끌어다 놓은 파일 중 형식을 확인할 문서. 한글 문서 하나일 때만 받는다.</summary>
+    public static string? SelectDroppedDocument(IReadOnlyList<string> files) =>
+        files.Count == 1 && Path.GetExtension(files[0]).ToLowerInvariant() is ".hwp" or ".hwpx" ? files[0] : null;
+
     /// <summary>E-1: .hwp와 같은 폴더·같은 이름이며 더 최근에 수정된 .hwpx 형제 파일.</summary>
     public static string? FindNewerSiblingHwpx(string hwpPath, Func<string, bool> exists,
         Func<string, DateTime> getLastWriteTimeUtc)
@@ -372,7 +379,7 @@ internal static class LauncherWindowController
     /// <summary>E-1: 형제 HWPX 경고 문구. 판정 결과(Kind)는 바꾸지 않는다.</summary>
     public static string FormatSiblingHwpxWarning(string siblingHwpxPath) =>
         $"같은 폴더에 더 최근에 저장된 '{Path.GetFileName(siblingHwpxPath)}'이 있습니다. " +
-        "이 문서를 고정한 없이 연 한글에서 편집·저장했다면 내용이 그 HWPX에 있을 수 있습니다. " +
+        "이 문서를 고정 없이 연 한글에서 편집·저장했다면 내용이 그 HWPX에 있을 수 있습니다. " +
         "필요하면 [HWPX → HWP 변환…]으로 HWP를 되찾으세요.";
 
     /// <summary>E-1: HWPX 후보일 때 변환 연결 문구.</summary>
@@ -426,7 +433,7 @@ internal static class LauncherWindowController
             "시작 메뉴에 '한글 (HWP 저장)'이 있습니다. Windows 검색에서 찾아 열 수 있고, 우클릭으로 작업 표시줄에 고정할 수 있습니다.",
         IntegrationStatus.PointsElsewhere =>
             "시작 메뉴 항목이 다른 위치의 런처를 가리킵니다. [다시 만들기]로 고쳐 주세요.",
-        _ => "시작 메뉴에 '한글 (HWP 저장)'을 만듭니다. 원래 한글 대신 고정 적용 한글을 습관적으로 실행할 수 있습니다.",
+        _ => "시작 메뉴에 '한글 (HWP 저장)'을 만듭니다. Windows 검색이나 작업 표시줄에서 고정이 적용된 한글을 바로 열 수 있습니다.",
     };
 
     /// <summary>E-4: 목록 캐시와 마지막 시도 시각이 아직 유효하면 온라인 갱신을 건너뛴다.</summary>

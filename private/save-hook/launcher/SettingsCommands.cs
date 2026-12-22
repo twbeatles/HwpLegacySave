@@ -213,7 +213,7 @@ internal static class SettingsCommands
 
         output["launcher"] = launcher;
         output["launcherExists"] = File.Exists(launcher);
-        IntegrationStatus shortcut = WindowsIntegration.GetShortcutStatus(WindowsIntegration.GetDesktopShortcutPath(), launcher);
+        IntegrationStatus shortcut = WindowsIntegration.GetDesktopShortcutStatus(launcher).Status;
         IntegrationStatus startMenuShortcut = WindowsIntegration.GetStartMenuShortcutStatus(launcher);
         IntegrationStatus association = WindowsIntegration.GetFileAssociationStatus(launcher, classesPrefix);
         bool optedIn = WindowsIntegration.IsFileAssociationOptedIn(settings);
@@ -323,16 +323,19 @@ internal static class SettingsCommands
             return UsageError($"--shortcut must be a .lnk file: {shortcut}");
         if (args[0] == "remove")
         {
-            string? legacyStartMenu = startMenu ? WindowsIntegration.GetLegacyStartMenuShortcutPath() : null;
-            bool exists = File.Exists(shortcut) || (legacyStartMenu is not null && File.Exists(legacyStartMenu));
+            // 경로를 직접 지정하지 않으면 예전 위치·이름의 바로가기도 함께 정리한다.
+            string? legacy = startMenu ? WindowsIntegration.GetLegacyStartMenuShortcutPath()
+                : shortcutOption is null ? WindowsIntegration.GetLegacyDesktopShortcutPath()
+                : null;
+            bool exists = File.Exists(shortcut) || (legacy is not null && File.Exists(legacy));
             // GUI [삭제]와 같은 기준: 이 런처(--launcher)를 가리키는 --open 바로가기(.lnk)만 지운다.
             if (!exists)
             {
                 status = "absent";
             }
-            else if (startMenu)
+            else if (legacy is not null)
             {
-                if (!WindowsIntegration.RemoveOwnedStartMenuShortcut(shortcut, legacyStartMenu!, launcher))
+                if (!WindowsIntegration.RemoveOwnedShortcut(shortcut, legacy, launcher))
                 {
                     InstallDiagnostics.WriteJson(new JsonObject
                     {
@@ -370,6 +373,7 @@ internal static class SettingsCommands
         {
             if (!IsLauncherExecutable(launcher, out string? error)) return UsageError(error);
             if (startMenu) WindowsIntegration.CreateStartMenuShortcut(launcher);
+            else if (shortcutOption is null) WindowsIntegration.CreateDesktopShortcut(launcher);
             else WindowsIntegration.CreateShortcut(shortcut, launcher);
         }
         InstallDiagnostics.WriteJson(new JsonObject

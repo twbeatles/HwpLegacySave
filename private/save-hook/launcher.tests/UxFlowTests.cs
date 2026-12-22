@@ -119,7 +119,9 @@ internal static class UxFlowTests
 
         h.Check("ux: shortcut status names the icon without the .lnk extension",
             LauncherWindowController.DescribeShortcut(IntegrationStatus.Enabled, WindowsIntegration.DefaultShortcutName)
-                .Contains("'한글 2022 (HWP 저장)'") &&
+                is string named && named.Contains("'한글 (HWP 저장)'") && !named.Contains("2022") &&
+            LauncherWindowController.DescribeShortcut(IntegrationStatus.Enabled, WindowsIntegration.DefaultShortcutName, legacyName: true)
+                .Contains("[이름 바꾸기]") &&
             LauncherWindowController.DescribeShortcut(IntegrationStatus.PointsElsewhere, "x.lnk").Contains("[다시 만들기]"));
 
         h.Check("ux: one term ('HWP 저장 고정') across ReJIT and running-Hangul messages",
@@ -264,6 +266,48 @@ internal static class UxFlowTests
                 LauncherWindowController.SelfTestCanceledMessage.Contains("한글 창") &&
                 LauncherWindowController.SelfTestCanceledMessage.Contains("닫아"));
         }
+
+        // 상태 상자의 중요도(색·그림)는 판정값과 맞아야 한다.
+        h.Check("ux status: a ready screen still warns when the fix does not apply",
+            StatusKinds.ForScan(true, true, hooked, RunningHangulState.None) == StatusKind.Info &&
+            StatusKinds.ForScan(true, true, unsupported, RunningHangulState.None) == StatusKind.Warning &&
+            StatusKinds.ForScan(true, false, unsupported, RunningHangulState.None) == StatusKind.Info &&
+            StatusKinds.ForScan(true, true, noForced, RunningHangulState.None) == StatusKind.Info &&
+            StatusKinds.ForScan(true, true, hooked, RunningHangulState.SomeUnhooked) == StatusKind.Warning &&
+            StatusKinds.ForScan(false, true, hooked, RunningHangulState.None) == StatusKind.Error &&
+            StatusKinds.ForScan(true, true, null, RunningHangulState.None) == StatusKind.Warning);
+        h.Check("ux status: turning the switch on is a success only when it takes effect",
+            StatusKinds.ForModeToggled(true, hooked, RunningHangulState.None) == StatusKind.Success &&
+            StatusKinds.ForModeToggled(true, unsupported, RunningHangulState.None) == StatusKind.Warning &&
+            StatusKinds.ForModeToggled(true, hooked, RunningHangulState.SomeUnhooked) == StatusKind.Warning &&
+            StatusKinds.ForModeToggled(true, noForced, RunningHangulState.None) == StatusKind.Info &&
+            StatusKinds.ForModeToggled(false, hooked, RunningHangulState.None) == StatusKind.Info);
+        h.Check("ux status: failed or bypassed saves are errors and outrank a neutral activity",
+            StatusKinds.For(RejitStatus.ConversionObserved) == StatusKind.Error &&
+            StatusKinds.For(RejitStatus.Failed) == StatusKind.Error &&
+            StatusKinds.For(RejitStatus.Applied) == StatusKind.Success &&
+            StatusKinds.Combine(StatusKind.Info, StatusKinds.For(RejitStatus.Failed)) == StatusKind.Error &&
+            StatusKinds.Combine(StatusKind.Error, StatusKind.Success) == StatusKind.Error &&
+            StatusKinds.Combine(StatusKind.Warning, null) == StatusKind.Warning &&
+            StatusKinds.For(new SelfTestOutcome(SelfTestVerdict.ConversionObserved, "", null)) == StatusKind.Error &&
+            StatusKinds.For(new SelfTestOutcome(SelfTestVerdict.NotSaved, "", null)) == StatusKind.Warning &&
+            StatusKinds.For(new SelfTestOutcome(SelfTestVerdict.Passed, "", null)) == StatusKind.Success);
+        h.Check("ux status: format check and batch export results",
+            StatusKinds.For(SavedFileKind.HwpCandidate, hasNewerSiblingHwpx: false) == StatusKind.Success &&
+            StatusKinds.For(SavedFileKind.HwpCandidate, hasNewerSiblingHwpx: true) == StatusKind.Warning &&
+            StatusKinds.For(SavedFileKind.HwpxCandidate, false) == StatusKind.Warning &&
+            StatusKinds.For(SavedFileKind.Unknown, false) == StatusKind.Warning &&
+            StatusKinds.ForBatchExport(3, 0, 0) == StatusKind.Success &&
+            StatusKinds.ForBatchExport(2, 1, 0) == StatusKind.Warning &&
+            StatusKinds.ForBatchExport(0, 2, 0) == StatusKind.Error);
+        h.Check("ux drop: only a single Hangul document is accepted",
+            LauncherWindowController.SelectDroppedDocument(["C:\\a.HWP"]) == "C:\\a.HWP" &&
+            LauncherWindowController.SelectDroppedDocument(["C:\\a.hwpx"]) is not null &&
+            LauncherWindowController.SelectDroppedDocument(["C:\\a.hwp", "C:\\b.hwp"]) is null &&
+            LauncherWindowController.SelectDroppedDocument(["C:\\Hwp.exe"]) is null &&
+            LauncherWindowController.SelectDroppedDocument([]) is null);
+        h.Check("ux installation names: an unreadable path still gets a usable name",
+            HwpBuildInspector.DescribeInstallation("C:\\없는 폴더\\Hwp.exe") == "한글");
         return Task.CompletedTask;
     }
 }

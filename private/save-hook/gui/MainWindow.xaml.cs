@@ -33,6 +33,8 @@ public partial class MainWindow
         private bool _busy;
         private bool _isUpdatingUi;
         private IntegrationStatus _shortcutState;
+        /// <summary>바탕화면 아이콘이 v1.7.8까지 쓰던 이름인지. 쓸 수는 있으며 사용자가 누를 때만 새 이름으로 바꾼다.</summary>
+        private bool _shortcutIsLegacy;
         private IntegrationStatus _assocState;
         private IntegrationStatus _startMenuState;
         private CancellationTokenSource? _observation;
@@ -58,6 +60,8 @@ public partial class MainWindow
         internal MainWindow(bool smoke)
         {
             InitializeComponent();
+            Theme.Apply(this);
+            Theme.KeepInWorkArea(this);
             if (smoke) return;
             HwpPath.TextChanged += (_, _) => UpdateButtons();
             RefreshMode();
@@ -103,7 +107,7 @@ public partial class MainWindow
             string? updateNotice = previous is null ? null : LauncherWindowController.FormatUpdateOutcome(previous);
             if (updateNotice is not null)
             {
-                ActivityStatus.Text = LauncherWindowController.JoinStatus(updateNotice, buildNotice);
+                SetStatus(LauncherWindowController.JoinStatus(updateNotice, buildNotice), StatusKinds.For(previous!));
             }
             // 후킹한 한글이 HWPX로 바꿔 저장한 기록이 있으면 업데이트 결과·빌드 변경 안내와 함께 알린다.
             string startupCarry = LauncherWindowController.JoinStatus(updateNotice, buildNotice);
@@ -138,6 +142,68 @@ public partial class MainWindow
             base.OnClosed(e);
         }
 
+        private StatusKind _activityKind;
+        private StatusKind? _profilingKind;
+        private Action? _statusAction;
+
+        /// <summary>
+        /// 상태 상자의 안내를 바꾼다. 앞 안내에 딸린 후속 버튼은 새 안내와 맞지 않으므로 함께 바꾼다.
+        /// </summary>
+        private void SetStatus(string text, StatusKind kind = StatusKind.Info, string? actionLabel = null, Action? action = null)
+        {
+            ActivityStatus.Text = text;
+            _activityKind = kind;
+            _statusAction = action;
+            StatusActionButton.Content = actionLabel;
+            StatusActionButton.Visibility = action is null ? Visibility.Collapsed : Visibility.Visible;
+            RefreshStatusKind();
+            Theme.Announce(ActivityStatus);
+        }
+
+        /// <summary>지금 안내의 중요도와 후속 버튼을 유지한 채 한 줄을 덧붙인다.</summary>
+        private void AppendStatus(string text)
+        {
+            ActivityStatus.Text = LauncherWindowController.JoinStatus(ActivityStatus.Text, text);
+            Theme.Announce(ActivityStatus);
+        }
+
+        private void SetProfilingStatus(string text, StatusKind kind = StatusKind.Info)
+        {
+            ProfilingStatus.Text = text;
+            ProfilingStatus.Visibility = Visibility.Visible;
+            _profilingKind = kind;
+            RefreshStatusKind();
+            Theme.Announce(ProfilingStatus);
+        }
+
+        private void ClearProfilingStatus()
+        {
+            ProfilingStatus.Visibility = Visibility.Collapsed;
+            _profilingKind = null;
+            RefreshStatusKind();
+        }
+
+        private void RefreshStatusKind()
+        {
+            StatusKind kind = StatusKinds.Combine(_activityKind, _profilingKind);
+            StatusIcon.Kind = kind;
+            StatusBox.SetResourceReference(Border.BackgroundProperty, $"Status{kind}Fill");
+            StatusBox.SetResourceReference(Border.BorderBrushProperty, $"Status{kind}Line");
+        }
+
+        private void StatusAction_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_busy) _statusAction?.Invoke();
+        }
+
+        private async void Window_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key is not (Key.F1 or Key.F5)) return;
+            e.Handled = true;
+            if (e.Key == Key.F1) OpenUrl(UpdateInstaller.HelpUrl);
+            else if (!_busy) await Scan();
+        }
+
         private void CancelOperation_Click(object sender, RoutedEventArgs e) => _cancellableOperation?.Cancel();
 
         private async Task RunCancellableOperation(Func<CancellationToken, Task> action)
@@ -151,7 +217,7 @@ public partial class MainWindow
                 catch (OperationCanceledException error) when (cancellation.IsCancellationRequested)
                 {
                     if (!_shutdown.IsCancellationRequested)
-                        ActivityStatus.Text = error is HwpxExportCanceledException ? error.Message : "작업을 취소했습니다.";
+                        SetStatus(error is HwpxExportCanceledException ? error.Message : "작업을 취소했습니다.");
                 }
                 finally
                 {
@@ -171,17 +237,17 @@ public partial class MainWindow
             try { await action(); }
             catch (HangulAlreadyRunningException error)
             {
-                ActivityStatus.Text = LauncherWindowController.FormatBusyLaunchMessage(
-                    await Task.Run(HangulProcesses.GetState), error.Message);
+                SetStatus(LauncherWindowController.FormatBusyLaunchMessage(
+                    await Task.Run(HangulProcesses.GetState), error.Message), StatusKind.Warning);
             }
             catch (TimeoutException)
             {
-                ActivityStatus.Text = "한글 설치 경로 확인이 지연됐습니다. [파일 선택…]으로 Hwp.exe를 직접 지정하거나 [새로 고침]을 누르세요.";
+                SetStatus("한글 설치 경로 확인이 지연됐습니다. [바꾸기]에서 Hwp.exe를 직접 지정하거나 [새로 고침]을 누르세요.", StatusKind.Error);
             }
             catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException
                                           or Win32Exception or InvalidOperationException or InvalidDataException or NotSupportedException or SecurityException)
             {
-                ActivityStatus.Text = error.Message;
+                SetStatus(error.Message, StatusKind.Error);
             }
             finally
             {
@@ -203,8 +269,10 @@ public partial class MainWindow
         private void UpdateButtons()
         {
             VerifyButton.IsEnabled = !_busy;
+            StatusActionButton.IsEnabled = !_busy;
             LaunchButton.IsEnabled = LauncherWindowController.ShouldEnableLaunch(_busy, _modeAvailable, _plan, HwpPath.Text);
             LaunchButton.Content = LauncherWindowController.GetLaunchButtonLabel(_useHook, _plan);
+            BusyBar.Visibility = _busy ? Visibility.Visible : Visibility.Hidden;
             ModeSwitch.IsEnabled = !_busy;
             ScanButton.IsEnabled = !_busy;
             BrowseButton.IsEnabled = !_busy;
@@ -252,12 +320,12 @@ public partial class MainWindow
             if (_modeAvailable)
             {
                 ModeSettingStatus.Text = LauncherWindowController.DescribeSaveMode(_useHook, _plan);
-                ModeSettingStatus.Foreground = (System.Windows.Media.Brush)FindResource(
+                ModeSettingStatus.SetResourceReference(TextBlock.ForegroundProperty,
                     LauncherWindowController.SaveModeNeedsAttention(_useHook, _plan) ? "Warn" : "Muted");
             }
             else
             {
-                ModeSettingStatus.Foreground = (System.Windows.Media.Brush)FindResource("Warn");
+                ModeSettingStatus.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
             }
             // 실험 옵션이 켜져 있거나 켜야 적용할 수 있는 한글이면 고급 설정을 펼쳐 둔다(사용자가 접는 것은 막지 않는다).
             bool needsAdvanced = _allowCompatible || _plan?.Reason is "compatible-needs-opt-in" or "compatible-signature";
