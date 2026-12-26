@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.ComponentModel;
+using HwpSaveHook.Launcher.Inspection;
 using System.Runtime.Versioning;
 using System.Security;
 using System.Text;
@@ -52,6 +54,25 @@ internal static class SelfTestCommand
         {
             Console.Error.WriteLine("Usage:\n" + Usage);
             return 2;
+        }
+
+        if (jsonOut is not null)
+        {
+            try
+            {
+                jsonOut = Path.GetFullPath(jsonOut);
+                file = Path.GetFullPath(file);
+                EnsureSeparateOutput(file, jsonOut);
+            }
+            catch (Exception error) when (error is IOException or ArgumentException or NotSupportedException
+                                          or UnauthorizedAccessException or SecurityException)
+            {
+                InstallDiagnostics.WriteJson(new JsonObject
+                {
+                    ["command"] = "self-test", ["status"] = "invalid-output", ["error"] = error.Message,
+                });
+                return 2;
+            }
         }
 
         using var cts = new CancellationTokenSource();
@@ -111,7 +132,7 @@ internal static class SelfTestCommand
                     ["command"] = "self-test",
                     ["status"] = resolved.ErrorStatus,
                     ["error"] = resolved.ErrorNote,
-                }, jsonOut);
+                }, file, jsonOut);
                 return 5;
             }
             plan = resolved.Plan;
@@ -120,7 +141,7 @@ internal static class SelfTestCommand
                 EmitJson(new JsonObject
                 {
                     ["command"] = "self-test", ["status"] = "hwp-not-found", ["note"] = "No readable Hwp.exe found. Pass --hwp PATH.",
-                }, jsonOut);
+                }, file, jsonOut);
                 return 3;
             }
 
@@ -161,7 +182,7 @@ internal static class SelfTestCommand
                 ["copy"] = snapshot is not null && File.Exists(snapshot.CopyPath) ? snapshot.CopyPath : null,
                 ["evidence"] = outcome.EvidencePath,
                 ["note"] = outcome.Message,
-            }, jsonOut);
+            }, file, jsonOut);
             return outcome.ExitCode;
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -174,18 +195,18 @@ internal static class SelfTestCommand
                 ["build"] = plan?.BuildLabel,
                 ["copy"] = snapshot is not null && File.Exists(snapshot.CopyPath) ? snapshot.CopyPath : null,
                 ["note"] = LauncherWindowController.SelfTestCanceledMessage,
-            }, jsonOut);
+            }, file, jsonOut);
             return 5;
         }
         catch (HangulAlreadyRunningException error)
         {
-            TryWriteJsonOut(new JsonObject { ["command"] = "self-test", ["status"] = "already-running", ["error"] = error.Message }, jsonOut);
+            TryWriteJsonOut(new JsonObject { ["command"] = "self-test", ["status"] = "already-running", ["error"] = error.Message }, file, jsonOut);
             return 5;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
-                                      or SecurityException or TimeoutException or ArgumentException)
+                                      or SecurityException or TimeoutException or ArgumentException or Win32Exception or InvalidOperationException)
         {
-            TryWriteJsonOut(new JsonObject { ["command"] = "self-test", ["status"] = "failed", ["error"] = error.Message }, jsonOut);
+            TryWriteJsonOut(new JsonObject { ["command"] = "self-test", ["status"] = "failed", ["error"] = error.Message }, file, jsonOut);
             return 5;
         }
         finally
@@ -194,28 +215,48 @@ internal static class SelfTestCommand
         }
     }
 
-    private static void TryWriteJsonOut(JsonNode node, string? jsonOut)
+    private static void TryWriteJsonOut(JsonNode node, string file, string? jsonOut)
     {
-        try { EmitJson(node, jsonOut); }
+        try { EmitJson(node, file, jsonOut); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException)
         {
             InstallDiagnostics.WriteJson(node);
         }
     }
 
-    private static void EmitJson(JsonNode node, string? jsonOut)
+    private static void EnsureSeparateOutput(string input, string output)
+    {
+        if (string.IsNullOrEmpty(Path.GetFileName(output)) || Directory.Exists(output))
+            throw new IOException("--json-out must be a file path.");
+        if (FileIdentity.SameFile(input, output))
+            throw new IOException("--json-out must not refer to the input document.");
+    }
+
+    private static void EmitJson(JsonNode node, string file, string? jsonOut)
     {
         if (!string.IsNullOrWhiteSpace(jsonOut))
         {
             string full = Path.GetFullPath(jsonOut);
-            string? directory = Path.GetDirectoryName(full);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            string directory = Path.GetDirectoryName(full)!;
+            Directory.CreateDirectory(directory);
             string serialized = node.ToJsonString(new JsonSerializerOptions
             {
                 WriteIndented = true,
                 Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             }) + Environment.NewLine;
-            File.WriteAllText(full, serialized, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            // Never truncate the destination. Recheck aliases after the interactive wait.
+            string pending = Path.Combine(directory, $".self-test-{Guid.NewGuid():N}.tmp");
+            try
+            {
+                File.WriteAllText(pending, serialized, new UTF8Encoding(false));
+                EnsureSeparateOutput(file, full);
+                File.Move(pending, full, overwrite: true);
+            }
+            finally
+            {
+                try { File.Delete(pending); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
         }
         InstallDiagnostics.WriteJson(node);
     }

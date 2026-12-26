@@ -256,16 +256,21 @@ internal static class TransparentRunnerTests
             string refreshMutex = @"Local\HwpSaveHook.Test.CatalogRefresh." + Guid.NewGuid().ToString("N");
             int prompts = 0, refreshCalls = 0, launched = 0;
             bool cachePopulated = false;
+            using var contenders = new CountdownEvent(3);
             var tasks = Enumerable.Range(0, 3).Select(_ => TransparentRunner.RunAsync([], Path.GetTempPath(),
                 new StubInteraction { NormalMode = (_, _) => { Interlocked.Increment(ref prompts); return NormalModeChoice.OpenNormal; } },
                 Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(unknown, true, false, [])),
                     launched: () => Interlocked.Increment(ref launched)) with
                 {
-                    WithCatalogRefreshLock = action => TransparentOperations.RunWithChoiceLockResult(action, refreshMutex, TimeSpan.FromSeconds(10)),
+                    WithCatalogRefreshLock = action =>
+                    {
+                        contenders.Signal();
+                        return TransparentOperations.RunWithChoiceLockResult(action, refreshMutex, TimeSpan.FromSeconds(10));
+                    },
                     TryRefreshCatalog = _ =>
                     {
                         Interlocked.Increment(ref refreshCalls);
-                        Thread.Sleep(150);
+                        if (!contenders.Wait(TimeSpan.FromSeconds(8))) throw new TimeoutException();
                         Volatile.Write(ref cachePopulated, true);
                         return true;
                     },
@@ -332,6 +337,36 @@ internal static class TransparentRunnerTests
                 writes2[0].Sha == sha && writes2[0].Choice == "open-normal");
         }
 
-        await Task.CompletedTask;
+        foreach (var (exit, state, expected) in new[]
+        {
+            (7, RunningHangulState.None, 5), (0, RunningHangulState.None, 5),
+            (0, RunningHangulState.SomeUnhooked, 0), (0, RunningHangulState.Unknown, 5)
+        })
+        {
+            var normal = Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(UnhookedPlan(), false, false, []))) with
+            {
+                Launch = (_, _, _, _, _) =>
+                {
+                    var child = h.StartSelf("--self-exit", exit.ToString());
+                    if (!child.WaitForExit(10000)) throw new TimeoutException();
+                    return new TransparentLaunchResult(child, false);
+                },
+                ReadFinalStateAsync = (_, _) => Task.FromResult(state),
+            };
+            var result = await TransparentRunner.RunAsync([], Path.GetTempPath(), new StubInteraction(), normal);
+            h.Check($"transparent: normal exit {exit}, receiver {state}",
+                result.ExitCode == expected && (result.NoticeMessage is null) == (expected == 0));
+        }
+
+        var stale = UnhookedPlan() with { ActualSha256 = new string('F', 64), Reason = SaveHookLauncher.CompatibleNeedsOptInReason };
+        int askedAgain = 0;
+        var staleOps = Ops(resolve: _ => Task.FromResult(new TransparentLaunchResolution(stale, true, false, []))) with
+        {
+            ReadNormalModeDecision = () => new LauncherWindowController.NormalModeDecision(stale.ActualSha256!, "try-build", DateTime.UtcNow),
+            ApproveBuild = _ => throw new InvalidOperationException("cache cannot grant approval"),
+        };
+        var canceled = await TransparentRunner.RunAsync([], Path.GetTempPath(),
+            new StubInteraction { NormalMode = (_, _) => { askedAgain++; return NormalModeChoice.Cancel; } }, staleOps);
+        h.Check("transparent: stale try-build without current approval must prompt", askedAgain == 1 && canceled.ExitCode == 0);
     }
 }

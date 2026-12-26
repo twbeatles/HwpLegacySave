@@ -158,10 +158,13 @@ public static class SignedBuildCatalog
     {
         string key = publicKeyBase64 ?? UpdateInstaller.PublicKeyBase64;
         BuildCatalog incoming = Verify(json, key, now);
-        BuildCatalog? cached = LoadCachedIgnoringExpiry(settingsDirectory, key);
-        if (cached is not null && incoming.IssuedAt <= cached.IssuedAt) return false;
-        SaveHookSettings.WriteSettingAtomic(GetCachePath(settingsDirectory), json, settingsDirectory);
-        return true;
+        return SaveHookSettings.WithSettingsLock(settingsDirectory, () =>
+        {
+            BuildCatalog? cached = LoadCachedIgnoringExpiry(settingsDirectory, key);
+            if (cached is not null && incoming.IssuedAt <= cached.IssuedAt) return false;
+            SaveHookSettings.WriteSettingAtomic(GetCachePath(settingsDirectory), json, settingsDirectory);
+            return true;
+        });
     }
 
     /// <summary>롤백 판정용. 만료된 캐시라도 발급 시각은 비교한다.</summary>
@@ -173,8 +176,7 @@ public static class SignedBuildCatalog
             if (json is null) return null;
             return Verify(json, key, DateTimeOffset.MinValue);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException
-                                      or FormatException or CryptographicException)
+        catch (Exception error) when (error is FormatException or CryptographicException)
         {
             return null;
         }

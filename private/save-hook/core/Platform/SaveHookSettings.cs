@@ -149,7 +149,7 @@ public static class SaveHookSettings
     {
         try
         {
-            return ParseApprovedBuilds(ReadSettingText(GetApprovedBuildsFilePath(settingsDirectory)));
+            return ReadApprovalsForUpdate(settingsDirectory);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
         {
@@ -164,18 +164,24 @@ public static class SaveHookSettings
         .Distinct(StringComparer.Ordinal)
         .ToList();
 
+    private static IReadOnlyList<string> ReadApprovalsForUpdate(string? directory) =>
+        ParseApprovedBuilds(ReadOptionalSetting(GetApprovedBuildsFilePath(directory)) ?? "");
+
     public static bool IsBuildApproved(string? sha256, string? settingsDirectory = null) =>
         sha256 is not null && ReadApprovedBuilds(settingsDirectory).Contains(sha256.ToUpperInvariant(), StringComparer.Ordinal);
 
     /// <summary>이 빌드에만 실험 적용을 승인한다. 이미 있으면 그대로 둔다.</summary>
-    public static void ApproveBuild(string sha256, string? settingsDirectory = null)
+    public static void ApproveBuild(string sha256, string? settingsDirectory = null) =>
+        AddBuildApproval(sha256, settingsDirectory);
+
+    internal static bool AddBuildApproval(string sha256, string? settingsDirectory)
     {
         if (!IsSha256Hex(sha256)) throw new ArgumentException("SHA-256은 16진수 64자여야 합니다.", nameof(sha256));
         string normalized = sha256.ToUpperInvariant();
-        WithSettingsLock(settingsDirectory, () =>
+        return WithSettingsLock(settingsDirectory, () =>
         {
-            List<string> builds = ReadApprovedBuilds(settingsDirectory).ToList();
-            if (builds.Contains(normalized, StringComparer.Ordinal)) return true;
+            List<string> builds = ReadApprovalsForUpdate(settingsDirectory).ToList();
+            if (builds.Contains(normalized, StringComparer.Ordinal)) return false;
             builds.Add(normalized);
             // 한컴 업데이트마다 한 줄씩 늘어나므로 최근 32개만 남긴다.
             WriteSettingAtomic(GetApprovedBuildsFilePath(settingsDirectory),
@@ -190,8 +196,8 @@ public static class SaveHookSettings
         string normalized = sha256.Trim().ToUpperInvariant();
         return WithSettingsLock(settingsDirectory, () =>
         {
+            List<string> builds = ReadApprovalsForUpdate(settingsDirectory).ToList();
             ClearNormalModeDecisionIfMatches(normalized, settingsDirectory);
-            List<string> builds = ReadApprovedBuilds(settingsDirectory).ToList();
             if (!builds.Remove(normalized)) return false;
             WriteSettingAtomic(GetApprovedBuildsFilePath(settingsDirectory),
                 builds.Count == 0 ? "" : string.Join("\n", builds) + "\n", settingsDirectory);
@@ -567,61 +573,27 @@ public static class SaveHookSettings
     /// <summary>지정한 빌드의 일반 모드 결정 캐시가 남아 있으면 지운다. 실험 적용 취소 직후 60초 안에 재승인되는 것을 막는다.</summary>
     public static void ClearNormalModeDecisionIfMatches(string buildSha, string? settingsDirectory = null)
     {
-        try
-        {
-            var stored = ReadNormalModeDecision(settingsDirectory);
-            if (stored is null || !string.Equals(stored.Value.BuildSha, buildSha, StringComparison.OrdinalIgnoreCase))
-                return;
-            string path = GetNormalModeDecisionFilePath(settingsDirectory);
-            if (File.Exists(path)) File.Delete(path);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { }
+        string path = GetNormalModeDecisionFilePath(settingsDirectory);
+        string? decision = ReadOptionalSetting(path);
+        if (decision is not null && decision.StartsWith(buildSha + "|", StringComparison.OrdinalIgnoreCase))
+            File.Delete(path);
     }
 
-    /// <summary>
-    /// 다중 레코드 설정 파일(approved-builds.txt·seen-builds.txt)의 Read-Modify-Write 구간을
-    /// 설정 폴더별 로컬 뮤텍스로 직렬화해 동시 실행 시 변경 유실(Lost Update)을 막는다.
-    /// </summary>
-    private static T WithSettingsLock<T>(string? settingsDirectory, Func<T> operation)
+    // 비교와 교체를 같은 잠금으로 보호한다. 획득 실패 시 잠금 없이 쓰지 않는다.
+    internal static T WithSettingsLock<T>(string? settingsDirectory, Func<T> operation)
     {
-        string key;
-        try
-        {
-            string normalized = Path.GetFullPath(settingsDirectory ?? DefaultSettingsDirectory)
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                .ToUpperInvariant();
-            using SHA256 hash = SHA256.Create();
-            key = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(normalized)), 0, 16).Replace("-", "");
-        }
-        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return operation();
-        }
-
-        Mutex? mutex = null;
-        bool owns = false;
-        try
-        {
-            mutex = new Mutex(false, $@"Local\HwpSaveHook.Settings.{key}");
-            try { owns = mutex.WaitOne(TimeSpan.FromSeconds(3)); }
-            catch (AbandonedMutexException) { owns = true; }
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // 승격/비승격 프로세스 간 뮤텍스 ACL 충돌 시에도 개별 파일은 원자적 교체로 안전하게 진행한다.
-            mutex?.Dispose();
-            mutex = null;
-        }
-
-        try
-        {
-            return operation();
-        }
-        finally
-        {
-            if (owns) mutex?.ReleaseMutex();
-            mutex?.Dispose();
-        }
+        string normalized = Path.GetFullPath(settingsDirectory ?? DefaultSettingsDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            .ToUpperInvariant();
+        using SHA256 hash = SHA256.Create();
+        string key = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(normalized)), 0, 16).Replace("-", "");
+        using var mutex = new Mutex(false, $@"Global\HwpSaveHook.Settings.{key}");
+        bool owns;
+        try { owns = mutex.WaitOne(TimeSpan.FromSeconds(5)); }
+        catch (AbandonedMutexException) { owns = true; }
+        if (!owns) throw new IOException("설정을 다른 작업에서 사용 중입니다. 잠시 후 다시 시도하세요.");
+        try { return operation(); }
+        finally { mutex.ReleaseMutex(); }
     }
 
     private static bool IsReadOnlyFile(string path)

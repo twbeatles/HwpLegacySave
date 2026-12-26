@@ -51,22 +51,31 @@ public partial class MainWindow
                 return;
             }
 
-            try
+            await RunOperation(async () =>
             {
-                if (revoke) SaveHookSettings.RevokeBuild(sha);
-                else SaveHookSettings.ApproveBuild(sha);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
-            {
-                SetStatus($"설정을 저장하지 못했습니다. {error.Message}", StatusKind.Error);
-                return;
-            }
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        if (revoke) SaveHookSettings.RevokeBuild(sha);
+                        else SaveHookSettings.ApproveBuild(sha);
+                    });
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
+                {
+                    SetStatus($"설정을 저장하지 못했습니다. {error.Message}", StatusKind.Error);
+                    return;
+                }
 
-            if (!await RefreshPlanAsync(plan.HwpPath)) return;
-            if (revoke) SetStatus("이 빌드의 실험 적용을 취소했습니다.");
-            else if (_plan?.Hooked == true)
-                SetStatus("이 빌드에 HWP 저장 고정을 시도합니다. 처음 저장한 뒤 [저장 자가 진단…]이나 [저장 파일 형식 확인]으로 결과를 꼭 확인하세요.");
-            else SetStatus("이 빌드를 승인했지만 HWP 저장 고정을 적용할 수 없습니다. 위 안내를 확인하세요.", StatusKind.Warning);
+                LaunchPlan updated = await HwpInstallations.InspectWithTimeoutAsync(_ => CreatePlan(plan.HwpPath));
+                ShowPlan(updated, _isManualPath);
+                if (revoke && updated.ApprovedBuild)
+                    SetStatus("이 빌드가 다시 승인되었습니다. 실험 적용 상태를 확인하세요.", StatusKind.Warning);
+                else if (revoke) SetStatus("이 빌드의 실험 적용을 취소했습니다.");
+                else if (updated.Hooked)
+                    SetStatus("이 빌드에 HWP 저장 고정을 시도합니다. 처음 저장한 뒤 [저장 자가 진단…]이나 [저장 파일 형식 확인]으로 결과를 꼭 확인하세요.");
+                else SetStatus("이 빌드를 승인했지만 HWP 저장 고정을 적용할 수 없습니다. 위 안내를 확인하세요.", StatusKind.Warning);
+            });
         }
 
         /// <summary>표시할 빌드 변경 안내(경로, SHA-256, 문구). 사용자에게 보인 뒤 확인 처리한다.</summary>

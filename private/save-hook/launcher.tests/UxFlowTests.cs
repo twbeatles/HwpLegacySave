@@ -18,7 +18,7 @@ internal static class UxFlowTests
         new("C:\\HNC\\Hwp.exe", hooked, reason, null, SaveHookLauncher.ProfilerClsid, null,
             SaveHookLauncher.DefaultExpectedSha256, new Dictionary<string, string>());
 
-    public static Task RunAsync(TestHarness h)
+    public static async Task RunAsync(TestHarness h)
     {
         LaunchPlan hooked = Plan(true, "build-hash-match");
         LaunchPlan unsupported = Plan(false, "unsupported-architecture");
@@ -308,6 +308,16 @@ internal static class UxFlowTests
             LauncherWindowController.SelectDroppedDocument([]) is null);
         h.Check("ux installation names: an unreadable path still gets a usable name",
             HwpBuildInspector.DescribeInstallation("C:\\없는 폴더\\Hwp.exe") == "한글");
-        return Task.CompletedTask;
+        using var cancel = new System.Threading.CancellationTokenSource();
+        int calls = 0;
+        var batch = await HwpxExport.RunBatchAsync([("a", "A"), ("b", "B"), ("c", "C")], (_, _, _) =>
+        {
+            calls++;
+            cancel.Cancel();
+            return Task.FromResult(new HwpxExportResult(null, "cleanup warning"));
+        }, _ => { }, cancel.Token);
+        h.Check("batch: cancellation between files preserves the committed result and warning",
+            calls == 1 && batch.LastFile == "A" && batch.Message.Contains("성공 1건") &&
+            batch.Message.Contains("건너뜀 2건") && batch.Message.Contains("cleanup warning"));
     }
 }

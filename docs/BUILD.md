@@ -79,6 +79,8 @@ GUI의 업데이트 흐름은 다음과 같습니다.
 - 여러 문서를 한꺼번에 열면(탐색기 다중 선택 후 Enter, 빠른 연속 더블클릭) 먼저 시작된 한글은 잠시 동안 프로파일러 로드·ReJIT 요청 전이라 미적용처럼 보입니다. 10초 안에 시작된 한글이 있으면 최대 8초까지 요청 접수를 기다린 뒤 판정하고, 기다리는 동안 실행 잠금은 다른 문서의 런처와 공유합니다. 그 뒤에도 프로파일러가 확인되지 않으면 기존처럼 경고합니다.
 - 업데이트는 같은 설치 폴더에서 실행 중인 다른 런처(다른 창, 문서 열기 확인 창)가 있으면 내려받기 전과 파일 교체·복구 직전에 멈추고 닫도록 안내합니다. 실행 중인 EXE는 교체할 수 없기 때문입니다.
 - 런처는 프로파일러 모듈과 해당 프로세스의 시작 시각·PID·메서드 토큰이 맞는 ReJIT 로그를 확인합니다. 요청 수락과 컴파일 완료를 구분합니다. 기존 창의 상태를 확인할 수 없거나 실패했으면 문서를 넘기기 전에 확인을 요청합니다. 로드된 프로파일러가 이 런처의 DLL(x86 또는 x64, 같은 파일 또는 같은 내용)이 아니면 확인할 수 없는 상태로 봅니다. 실행 중인 한글과 지정 경로는 파일 식별자로 비교하므로 8.3 짧은 이름·SUBST·정션 경로도 같은 설치본으로 인식합니다. 투명 실행은 새 한글의 준비 상태를 최대 12초 확인합니다. GUI는 최대 6초 기다린 뒤 요청 접수·미확인 상태를 백그라운드에서 계속 관찰합니다. HWP 적용 상태는 내보내기·업데이트 안내와 별도로 표시합니다.
+- 실험 적용을 취소할 때 승인 목록을 읽거나 해당 빌드의 최근 결정을 지울 수 없으면 실패를 알립니다. 파일을 사용 중인 작업이 끝난 뒤 다시 시도하세요. 최근 더블클릭 결정만으로 취소한 승인이 복구되지는 않습니다. 전역 호환 시도 설정은 별개입니다.
+- 고정 없이 더블클릭하여 시작한 한글이 300ms 안에 종료되면 종료 코드와 전달받을 한글 창의 상태를 확인합니다. 비정상 종료하거나 전달 여부가 불명확하면 확인 안내와 코드 5를 반환합니다.
 - 더블클릭 연동은 `.hwp`·`.hwpx`·`.hwt`·`.hwtx`·`.hml`·`.owpml`의 사용자 선택(`UserChoice`·`UserChoiceLatest`), 시스템 기본값, [연결 프로그램] 목록에서 열기 명령이 `Hwp.exe`인 ProgId를 모두 감쌉니다. 기존 사용자 명령은 환경변수를 확장하기 전의 값과 레지스트리 타입을 함께 복원합니다. 되돌리기 정보는 ProgId마다 `%LOCALAPPDATA%\HwpSaveHook\assoc-backup.txt`에 남습니다. 이 파일이 있으면 연동을 켠 것으로 보고, 런처·`--open` 실행 때 풀린 한글 ProgId를 다시 감쌉니다. 임시 폴더(`%TEMP%`)에서 실행 중인 런처, 다른 위치의 런처를 가리키는 연결, `.hwp` 기본 앱이 비한글 앱인 상태는 자동 복구 대상에서 제외합니다. 연동을 끌 때는 이 런처가 만든 기본값을 제거하고 이후 다른 앱이 설정한 값은 보존합니다. 이미 감싸진 ProgId의 되돌리기 정보를 잃었으면 다시 켤 때 원본을 "알 수 없음"으로 기록하고, 끌 때는 사용자(HKCU) 키를 지워 시스템(HKLM) 기본값으로 돌아갑니다. 시스템 명령을 사용자 키에 복사해 두지 않으므로 이후 한글을 다른 경로에 재설치해도 연결이 낡지 않습니다. 원래 열기 명령이 `%1`을 따옴표 없이 쓰면 래퍼 명령에서 `"%1"`로 감싸 공백이 있는 경로가 쪼개지지 않게 합니다. 이전 버전이 만든 따옴표 없는 래퍼 명령은 자동 복구가 다시 씁니다.
 - [자동 선택]과 직접 지정은 `hwp-path-preference.txt`에 한 번에 기록합니다. 이 파일이 없으면 기존 `hwp-path.txt`를 우선 읽고, 그다음 `hwp-path-auto.txt`를 사용합니다. 자동 선택 시 `--open`은 별도 캐시인 `hwp-path-detected.txt`를 재사용할 수 있습니다. 새로 설치한 한글까지 확인하려면 런처의 [새로 고침]을 사용하세요.
 - HWP 모드 상태는 단계별로 표시됩니다. **요청 접수**는 CLR이 ReJIT 요청을 수락했다는 뜻이며 아직 적용 확인은 아닙니다. 첫 저장에서 IL 설치와 컴파일이 성공하면 **적용됨**으로, 등록·IL 설치·컴파일 중 하나라도 실패하면 **적용 실패**로 바뀝니다. 같은 프로세스 ID와 대상 토큰의 `ReJITState` 로그만 반영합니다. 시작 확인 중 자식이 이미 종료됐다면 종료 상태를 먼저 보고합니다.
@@ -91,7 +93,7 @@ CLI는 `private/save-hook/launcher/HwpSaveHook.Launcher.csproj`입니다. 개발
 dotnet run --project private/save-hook/launcher -- plan --clr netfx --profiler private/save-hook/profiler/bin/HwpSaveHookProfiler.dll
 ```
 
-`plan`과 `launch`는 `--hwp`가 없으면 CLI의 자동 탐지를 사용합니다. GUI에서 저장한 선택을 재현하려면 `list`로 그 경로를 확인하고 `--hwp PATH`로 명시하세요. 검증되지 않은 빌드에 시도하려면 `--allow-compatible`을 붙입니다. 계획 JSON의 `build`, `targetMode`, `targetToken`으로 판정 결과를 확인할 수 있습니다.
+`plan`, `launch`, `inspect`는 `--hwp`가 없으면 CLI의 자동 탐지를 사용합니다. GUI에서 저장한 선택을 재현하려면 `list`로 그 경로를 확인하고 `--hwp PATH`로 명시하세요. 검증되지 않은 빌드에 시도하려면 `--allow-compatible`을 붙입니다. 계획 JSON의 `build`, `targetMode`, `targetToken`으로 판정 결과를 확인할 수 있습니다.
 
 `list`는 찾은 설치본, 자동 선택 결과, 직접 지정한 경로와 유효 여부, 검증·온라인 목록 일치(`distributedCatalog`)·호환 여부, 오토메이션 등록 경로를 JSON으로 출력합니다(`HWPSAVEHOOK_SETTINGS_DIR` 반영). `inspect --hwp PATH`에는 `Hwp.exe`, 한글 바로가기 또는 실행 파일이 하나인 설치 폴더를 넘길 수 있습니다. `targetCalls`와 `targetSemanticsMatch`가 IL 지문 결과입니다. `architecture`, `targetFoundByScan`(목록 밖 타입에서 찾음), `additionalConversionCallers`(다른 HWPX 경로 생성 메서드), `appHostAssembly`(.NET apphost)는 한컴 업데이트로 구조가 바뀌었는지 보여 줍니다. 구조 판정을 통과한 빌드면 `catalogEntry`에 검증 목록 세 곳(`updates/verified-builds.txt`·`HwpBuildCatalog.Verified`·`Target.h`)에 넣을 줄이 나옵니다. 두 명령 모두 한글을 실행하지 않습니다.
 
@@ -109,10 +111,10 @@ CLI의 `launch`도 GUI와 같은 실행 경계를 사용합니다. 같은 세션
 |---|---|
 | 0 | 계획 출력, 실행 성공(HWP 모드는 요청 접수 이상) 또는 내보내기·서명·검증 성공 |
 | 1 | `export-hwp` 실행·파일·COM 오류 |
-| 2 | 옵션 값 누락·공백, 잘못된 SHA-256·`--clr` 등 입력 오류(`update-*`, `builds-sign`, `builds-verify` 오류 포함) |
+| 2 | `self-test`의 잘못된 결과 경로(`invalid-output`), 옵션 값 누락·공백, 잘못된 SHA-256·`--clr` 등 입력 오류(`update-*`, `builds-sign`, `builds-verify` 오류 포함) |
 | 3 | 읽을 수 있는 `Hwp.exe`를 찾지 못함(`hwp-not-found`), `verify` 판별 불가, `self-test`에서 문서를 저장하지 않음 |
 | 4 | `verify` 결과가 HWPX, `self-test`에서 HWPX로 바뀜(`converted-to-hwpx`·`conversion-observed`) |
-| 5 | 설정·연동 쓰기 실패(`failed`), `inspection-failed`, `already-running`, `profiling-unconfirmed`, `process-exited`, `launch-failed`, `conversion-observed`(`launch`), `self-test`의 `not-hooked`·`hook-not-reached`·`unknown`·`configured-hwp-missing`·`multiple-installations`·`canceled`, `builds-refresh` 내려받기·검증 실패 |
+| 5 | 설정·연동 쓰기 실패(`failed`), `inspection-failed`, `already-running`, `profiling-unconfirmed`, `process-exited`, `launch-failed`, `conversion-observed`(`launch`), `self-test`의 `failed`·`not-hooked`·`hook-not-reached`·`unknown`·`configured-hwp-missing`·`multiple-installations`·`canceled`, `builds-refresh` 내려받기·검증 실패 |
 | 130 | `export-hwp` 사용자 취소(Ctrl+C) |
 
 ### GUI 설정과 같은 명령
@@ -129,6 +131,8 @@ GUI의 스위치·버튼마다 대응하는 CLI 명령이 있습니다. 환경�
 | [이 빌드에 실험 적용] / [이 빌드의 실험 적용 취소] | `approve-build SHA256\|--hwp Hwp.exe`, `revoke-build SHA256\|--hwp Hwp.exe` |
 | [저장 자가 진단…] | `self-test --file DOC.hwp [--hwp PATH] [--profiler DLL] [--work-dir DIR] [--json-out FILE] [--allow-compatible]` (CLI 출력 폴더에는 프로파일러가 없으므로 보통 `--profiler`로 `HwpSaveHookProfiler.dll`을 지정; `--json-out`으로 결과 JSON을 파일에 따로 저장 가능) |
 | 화면 전체 상태 | `status [--launcher HwpSaveHook.exe]` (`startMenuShortcut`, `approvedBuilds`, `buildCatalog` 포함) |
+
+자가 진단의 `--json-out`에는 **별도 결과 파일**을 지정하세요. 입력 문서와 같은 경로 또는 하드 링크를 지정하면 진단 전에 표준 출력으로 `invalid-output`을 반환하고 종료합니다(코드 2). 별도로 지정한 기존 결과 파일은 같은 폴더에서 새 파일을 완성한 뒤 교체합니다. 쓰기 권한이 없으면 이전 파일이 남을 수 있으므로 자동화에서는 매번 종료 코드와 표준 출력을 확인하세요. 한글 시작이 거부되면 `failed`와 코드 5를 반환합니다.
 
 자가 진단은 `--hwp`를 생략하면 GUI와 같은 경로 설정(`hwp-path-preference.txt`)을 우선 읽습니다. 직접 지정한 경로가 삭제·이동됐으면 다른 설치본으로 넘어가지 않고 `configured-hwp-missing`(종료 코드 5)으로 실패하며, 여러 설치본 중 아직 선택하지 않았으면 `multiple-installations`(종료 코드 5)로 `--hwp PATH` 지정을 안내합니다. 실행 중 `Ctrl+C`로 취소하면 `canceled`(종료 코드 5) JSON을 출력하고 `--json-out`에도 기록합니다. 자가 진단은 적용할 수 없는 빌드이거나 한글이 이미 실행 중이면 사본을 만들기 전에 종료 코드 5를 반환합니다. 원본이 읽기 전용이어도 사본에서는 읽기 전용 속성을 해제해 시험 저장과 정리가 막히지 않게 합니다. 통과하면 종료 코드 0을 반환하고 사본(한글이 만든 `save-self-test.bak` 포함) 정리를 시도합니다. 저장하지 않으면 3, HWPX 변환이 확인되면 4, 고정이 실행되지 않았거나 판정할 수 없으면 5를 반환합니다. JSON의 `copy`는 사본이 남아 있을 때 경로를 담습니다. 기본 작업 경로는 `%LOCALAPPDATA%\HwpSaveHook\self-test`이며 `--work-dir`로 바꿀 수 있습니다. 다음 자가 진단은 같은 작업 경로에서 14일이 지난 진단 산출물을 정리합니다. 다른 파일이나 하위 폴더가 있는 작업 폴더와 이번에 원본으로 고른 파일의 폴더는 보존합니다.
 
@@ -159,6 +163,8 @@ dotnet private/save-hook/launcher/bin/Release/net10.0-windows/win-x64/hwp-save-h
 문법상 올바르지만 존재하지 않는 DLL 경로는 입력 오류가 아니라 계획의 `profiler-missing`으로 보고합니다. 체크아웃 경로에 공백이나 한글이 있어도 빌드할 수 있습니다.
 
 ## HWPX를 HWP로 내보내기
+
+GUI는 변환을 시작하기 전에 출력 이름과 중복 여부를 백그라운드에서 확인합니다. 폴더 확인이 8초를 넘으면 다시 시도하도록 안내합니다. 일괄 변환 중 취소하면 이미 완료된 파일을 보존하고 성공·실패·건너뜀 수와 종료 경고를 표시합니다. 결과가 불확실하다는 문구가 있으면 해당 폴더에서 결과를 먼저 확인하세요.
 
 한글이 실행 중이면 문서를 저장하고 먼저 종료하세요. 아래 명령은 Windows에 등록된 한글 오토메이션으로 변환해 새 파일을 만듭니다. 한글의 파일 접근 승인 창이 뜨면 해당 창에서 처리하세요. 원본 검사부터 출력을 게시하는 도우미에 전체 2분 제한을 적용합니다. GUI의 **[작업 취소]**, 작업 중 창 닫기 또는 CLI의 Ctrl+C로도 도우미를 중단할 수 있습니다. 출력 이름을 확정하기 전에 취소하면 최종 파일을 게시하지 않습니다. 이름 확정을 시작한 뒤 도우미의 결과를 받지 못한 경우에는 대상 파일을 확인하도록 안내합니다. 오토메이션에는 COM 객체를 통해 종료를 요청합니다. 도우미가 중단되거나 종료 요청에 실패하면 한글이 남을 수 있으므로, 안내에 따라 열린 문서를 확인한 뒤 직접 닫으세요. CLI는 사용한 오토메이션 버전과 종료 경고를 표준 오류로 출력합니다. [한컴 오토메이션 버전 안내](https://forum.developer.hancom.com/t/topic/1065)
 

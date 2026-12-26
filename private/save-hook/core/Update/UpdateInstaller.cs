@@ -777,7 +777,7 @@ public static class UpdateInstaller
     {
         token.ThrowIfCancellationRequested();
         try { return attempt(); }
-        catch (WebException error) when (IsTransientDownloadError(error))
+        catch (WebException error) when (IsTransientDownloadError(error.Status, (error.Response as HttpWebResponse)?.StatusCode))
         {
             error.Response?.Dispose();
             if (token.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(400))) token.ThrowIfCancellationRequested();
@@ -785,11 +785,12 @@ public static class UpdateInstaller
         }
     }
 
-    private static bool IsTransientDownloadError(WebException error) =>
-        error.Status is WebExceptionStatus.Timeout or WebExceptionStatus.ConnectFailure or WebExceptionStatus.ConnectionClosed or
+    internal static bool IsTransientDownloadError(WebExceptionStatus status, HttpStatusCode? response) =>
+        status is WebExceptionStatus.Timeout or WebExceptionStatus.ConnectFailure or WebExceptionStatus.ConnectionClosed or
             WebExceptionStatus.ReceiveFailure or WebExceptionStatus.SendFailure or WebExceptionStatus.KeepAliveFailure or
             WebExceptionStatus.NameResolutionFailure ||
-        error.Response is HttpWebResponse response && (int)response.StatusCode is 408 or 500 or 502 or 503 or 504;
+        response is HttpStatusCode.RequestTimeout or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or
+            HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
 
     internal static T WithDownloadDeadline<T>(TimeSpan timeout, Action? abort, CancellationToken cancellationToken,
         Func<CancellationToken, T> transfer)

@@ -25,6 +25,7 @@ internal static class UpdateTransactionTests
 {
     public static async Task RunAsync(TestHarness h)
     {
+        CheckRecoveryBoundaries(h);
         // --- 업데이터: 패키지 검사와 파일 교체·롤백 ---
         {
             string dir = h.NewTempDir();
@@ -409,6 +410,9 @@ internal static class UpdateTransactionTests
             h.Check("download retry: a transient failure can recover in one retry", attempts == 2 && value == 42);
 
             attempts = 0;
+            h.Check("download retry: HTTP 503 is transient while 403 is final",
+                UpdateInstaller.IsTransientDownloadError(WebExceptionStatus.ProtocolError, HttpStatusCode.ServiceUnavailable) &&
+                !UpdateInstaller.IsTransientDownloadError(WebExceptionStatus.ProtocolError, HttpStatusCode.Forbidden));
             bool validationFailed = false;
             try
             {
@@ -557,5 +561,43 @@ internal static class UpdateTransactionTests
         }
 
                 await Task.CompletedTask;
+    }
+
+    // 저널 확정 이후 각 파일 이동 전후와 커밋 직후의 디스크 상태를 재구성한다.
+    private static void CheckRecoveryBoundaries(TestHarness h)
+    {
+        string[] entries = ["profiler.dll", "LICENSE", "HwpSaveHook.exe"];
+        for (int step = 0; step <= entries.Length + 1; step++)
+        {
+            string target = h.NewTempDir();
+            string work = UpdateTransaction.WorkPath(target);
+            string backup = Directory.CreateDirectory(Path.Combine(work, "backup")).FullName;
+            string incoming = Directory.CreateDirectory(Path.Combine(work, "incoming")).FullName;
+            File.WriteAllText(Path.Combine(work, "HwpSaveHook.update"), "1");
+            File.WriteAllLines(Path.Combine(work, "journal"), entries);
+            File.WriteAllText(Path.Combine(target, "user.txt"), "keep");
+            for (int i = 0; i < entries.Length; i++)
+            {
+                string name = entries[i];
+                string destination = Path.Combine(target, name);
+                if (name != "LICENSE")
+                {
+                    File.WriteAllText(destination, "old");
+                    File.WriteAllText(Path.Combine(backup, name), "old");
+                }
+                File.WriteAllText(i < step ? destination : Path.Combine(incoming, name), "new");
+            }
+            bool committed = step > entries.Length;
+            if (committed) File.WriteAllText(Path.Combine(work, "committed"), "1");
+            using var guard = UpdateTransaction.Acquire(target);
+            bool rolledBack = UpdateTransaction.Recover(target);
+            h.Check($"recovery boundary {step}: two recoveries keep one complete release",
+                rolledBack == !committed && !UpdateTransaction.Recover(target) &&
+                !UpdateTransaction.HasPendingRecovery(target) &&
+                File.ReadAllText(Path.Combine(target, "user.txt")) == "keep" &&
+                entries.All(name => name == "LICENSE" && !committed
+                    ? !File.Exists(Path.Combine(target, name))
+                    : File.ReadAllText(Path.Combine(target, name)) == (committed ? "new" : "old")));
+        }
     }
 }

@@ -137,6 +137,7 @@ public static class TransparentRunner
                 string detail = SaveHookLauncher.DescribePlan(plan);
                 if (previousBuild is not null) detail = LauncherWindowController.DescribeBuildChange(previousBuild, plan) + "\n\n" + detail;
                 // E-5: 설치본 선택과 같은 잠금으로 확인 창을 한 번만 띄운다. 최근 결정이 있으면 재사용한다.
+                LaunchPlan? approvedPlan = null;
                 NormalModeChoice choice = await Task.Run(() => ops.WithNormalModeLock(() =>
                 {
                     LauncherWindowController.NormalModeDecision? stored = null;
@@ -146,9 +147,22 @@ public static class TransparentRunner
                         LauncherWindowController.ShouldReuseNormalModeDecision(stored, sha, DateTime.UtcNow) &&
                         (stored.Choice != "try-build" || CanTryThisBuild(plan)))
                     {
-                        return stored.Choice == "try-build" ? NormalModeChoice.TryThisBuild : NormalModeChoice.OpenNormal;
+                        if (stored.Choice == "open-normal") return NormalModeChoice.OpenNormal;
+                        // 캐시는 승인 권한이 없다. 다른 창에서 승인한 현재 계획만 재사용한다.
+                        LaunchPlan current = ops.ReplanAfterRefresh(plan);
+                        if (current.Hooked && string.Equals(current.ActualSha256, sha, StringComparison.OrdinalIgnoreCase))
+                        {
+                            approvedPlan = current;
+                            return NormalModeChoice.TryThisBuild;
+                        }
                     }
                     NormalModeChoice answer = interaction.ConfirmNormalMode(detail, CanTryThisBuild(plan));
+                    if (answer == NormalModeChoice.TryThisBuild)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        approvedPlan = ops.ApproveBuild(plan);
+                        if (!approvedPlan.Hooked) return answer;
+                    }
                     if (answer != NormalModeChoice.Cancel && plan.ActualSha256 is string decidedSha)
                     {
                         try
@@ -168,8 +182,7 @@ public static class TransparentRunner
                 if (choice == NormalModeChoice.Cancel) return Ok();
                 if (choice == NormalModeChoice.TryThisBuild)
                 {
-                    LaunchPlan approvedPlan = plan;
-                    plan = await Task.Run(() => ops.ApproveBuild(approvedPlan), cancellationToken).ConfigureAwait(false);
+                    plan = approvedPlan ?? plan;
                     if (!plan.Hooked)
                     {
                         return new TransparentResult(1, Title,
@@ -216,7 +229,18 @@ public static class TransparentRunner
 
             using (result.Process)
             {
-                if (log is not null)
+                if (log is null)
+                {
+                    if (await Task.Run(() => result.Process.WaitForExit(300), cancellationToken).ConfigureAwait(false))
+                    {
+                        int code = result.Process.ExitCode;
+                        RunningHangulState final = await ops.ReadFinalStateAsync(plan, cancellationToken).ConfigureAwait(false);
+                        if (code != 0 || final is RunningHangulState.None or RunningHangulState.Unknown)
+                            return new TransparentResult(5, Title,
+                                $"한글이 바로 종료되어 문서가 열렸는지 확인하지 못했습니다(종료 코드 {code}). 열린 한글 창을 확인하세요.");
+                    }
+                }
+                else
                 {
                     RejitStatus status = await ops.WaitRejitAsync(result.Process, log, plan.TargetToken, cancellationToken).ConfigureAwait(false);
                     if (status == RejitStatus.ConversionObserved)
@@ -401,8 +425,9 @@ internal sealed record TransparentOperations(
         ReadSettledStateAsync: (plan, token) => Task.Run(() => plan.Hooked
             ? HangulProcesses.WaitForSettledStateForPath(plan.HwpPath, plan.TargetToken, token)
             : HangulProcesses.GetStateForPath(plan.HwpPath), token),
-        ReadFinalStateAsync: (plan, token) => Task.Run(() =>
-            HangulProcesses.WaitForSettledStateForPath(plan.HwpPath, plan.TargetToken, token), token),
+        ReadFinalStateAsync: (plan, token) => Task.Run(() => plan.Hooked
+            ? HangulProcesses.WaitForSettledStateForPath(plan.HwpPath, plan.TargetToken, token)
+            : HangulProcesses.GetStateForPath(plan.HwpPath), token),
         WaitRejitAsync: (process, log, targetToken, token) => RejitLog.WaitAsync(process, log,
             waitForCompilation: false, TransparentRunner.RejitTimeout, token, targetToken: targetToken),
         RepairAssociation: TransparentRunner.RepairAssociation,

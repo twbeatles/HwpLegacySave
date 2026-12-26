@@ -11,6 +11,7 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using HwpSaveHook.Launcher.Discovery;
 using HwpSaveHook.Launcher.Execution;
@@ -600,6 +601,24 @@ internal static class UpdateResilienceTests
             SignedBuildCatalog.Store(SignedBuildCatalog.Sign(builds[..1], key, issued.AddDays(2), 180), settings,
                 issued.AddDays(3), publicKey) &&
             SignedBuildCatalog.LoadCached(settings, issued.AddDays(3), publicKey)!.Builds.Count == 1);
+        string shared = h.NewTempDir();
+        string gate = Path.Combine(shared, "start");
+        string oldFile = Path.Combine(shared, "older.json"), newFile = Path.Combine(shared, "newer.json");
+        File.WriteAllText(oldFile, json);
+        File.WriteAllText(newFile, SignedBuildCatalog.Sign(builds[..1], key, issued.AddDays(2), 180));
+        using (Process older = h.StartSelf("--self-store-catalog", shared, oldFile, publicKey, gate))
+        using (Process newer = h.StartSelf("--self-store-catalog", shared, newFile, publicKey, gate))
+        {
+            bool ready = SpinWait.SpinUntil(() => File.Exists(oldFile + ".ready") && File.Exists(newFile + ".ready"),
+                TimeSpan.FromSeconds(10));
+            File.WriteAllText(gate, "");
+            h.Check("catalog: two processes keep the latest issue time",
+                older.WaitForExit(15000) && newer.WaitForExit(15000) && ready && older.ExitCode == 0 && newer.ExitCode == 0 &&
+                SignedBuildCatalog.LoadCached(shared, issued.AddDays(3), publicKey)?.IssuedAt == issued.AddDays(2));
+        }
+        using (File.Open(SignedBuildCatalog.GetCachePath(shared), FileMode.Open, FileAccess.Read, FileShare.None))
+            h.Check("catalog: a locked cache is not treated as absent",
+                Throws<IOException>(() => SignedBuildCatalog.Store(json, shared, issued.AddDays(3), publicKey)));
         h.Check("catalog cache: an expired cache yields no builds",
             SignedBuildCatalog.LoadCached(settings, issued.AddDays(400), publicKey) is null);
         File.WriteAllText(SignedBuildCatalog.GetCachePath(settings), json.Replace("0x06000123", "0x06000124"));
@@ -674,6 +693,20 @@ internal static class UpdateResilienceTests
             SaveSelfTest.CheckCanStart(unhooked, isHangulRunning: () => throw new InvalidOperationException()) is
                 { Verdict: SelfTestVerdict.NotHooked });
         var hookedPlan = unhooked with { Hooked = true, Reason = "build-hash-match" };
+        var rejected = SaveSelfTest.Prepare(source, root);
+        bool startFailed = false;
+        try
+        {
+            await SaveSelfTest.RunAsync(hookedPlan, rejected, null, isolateConsole: true,
+                newLogPath: () => Path.Combine(root, "test.log"),
+                launch: () => throw new System.ComponentModel.Win32Exception(5));
+        }
+        catch (IOException error) when (error.InnerException is System.ComponentModel.Win32Exception)
+        {
+            startFailed = true;
+        }
+        h.Check("self-test: launch denial uses the CLI I/O failure path and discards only the unopened copy",
+            startFailed && !File.Exists(rejected.CopyPath) && File.ReadAllBytes(source).SequenceEqual(original));
         bool runningRefused = false;
         try { SaveSelfTest.CheckCanStart(hookedPlan, isHangulRunning: () => true); }
         catch (HangulAlreadyRunningException) { runningRefused = true; }

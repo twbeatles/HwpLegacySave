@@ -23,6 +23,14 @@ using HwpSaveHook.Launcher.Tests;
 // 영역별 스위트는 같은 폴더의 *Tests.cs에 있고, 여기는 진입·요약만 남긴다.
 // 통과 시 exit 0, 하나라도 실패하면 exit 1.
 
+if (args is ["--self-exit", string code]) return int.Parse(code);
+if (args is ["--self-store-catalog", string folder, string payload, string publicKey, string gate])
+{
+    File.WriteAllText(payload + ".ready", "");
+    if (!SpinWait.SpinUntil(() => File.Exists(gate), TimeSpan.FromSeconds(15))) return 2;
+    SignedBuildCatalog.Store(File.ReadAllText(payload), folder, DateTimeOffset.UnixEpoch, publicKey);
+    return 0;
+}
 if (args is ["--self-interrupt-update", string payloadPath, string installPath])
 {
     UpdateInstaller.ReplaceFiles(payloadPath, installPath, "9.0.0", _ =>

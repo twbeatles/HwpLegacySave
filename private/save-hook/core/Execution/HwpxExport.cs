@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Diagnostics;
 using System.ComponentModel;
@@ -30,6 +31,54 @@ public static class HwpxExport
     public static Task<HwpxExportResult> ExportAsync(string sourcePath, string destinationPath, ProcessStartInfo worker,
         CancellationToken cancellationToken = default, string? workRoot = null) =>
         Task.Run(() => Export(sourcePath, destinationPath, worker, cancellationToken, workRoot ?? WorkRoot), cancellationToken);
+
+    internal static async Task<(string Message, StatusKind Kind, string? LastFile)> RunBatchAsync(
+        IReadOnlyList<(string Source, string Destination)> plan,
+        Func<string, string, CancellationToken, Task<HwpxExportResult>> export,
+        Action<int> progress, CancellationToken token)
+    {
+        int done = 0;
+        var failures = new List<string>();
+        string? warning = null, lastFile = null, detail = null;
+        string prefix = "변환 완료: ";
+        for (int index = 0; index < plan.Count; index++)
+        {
+            var (source, destination) = plan[index];
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                progress(index);
+                var result = await export(source, destination, token);
+                warning ??= result.CleanupWarning;
+                done++;
+                lastFile = destination;
+            }
+            catch (HangulAlreadyRunningException)
+            {
+                prefix = "열려 있는 문서를 저장하고 한글을 모두 닫은 뒤 변환을 다시 시도하세요. ";
+                break;
+            }
+            catch (OperationCanceledException error)
+            {
+                prefix = "변환을 중단했습니다. ";
+                if (error is HwpxExportCanceledException)
+                {
+                    detail = error.Message;
+                    if (warning is not null && detail.Contains(warning)) warning = null;
+                }
+                break;
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or InvalidOperationException)
+            {
+                failures.Add($"{Path.GetFileName(source)}: {error.Message}");
+            }
+        }
+        int skipped = plan.Count - done - failures.Count;
+        StatusKind kind = StatusKinds.ForBatchExport(done, failures.Count, skipped);
+        if (kind == StatusKind.Success && warning is not null) kind = StatusKind.Warning;
+        string summary = LauncherWindowController.FormatBatchExportSummary(done, failures, skipped, warning);
+        return (prefix + summary + (detail is null ? "" : "\n" + detail), kind, lastFile);
+    }
 
     // GUI와 CLI 모두 자신을 도우미로 실행한다. COM은 도우미의 STA에서만 사용한다.
     public static int RunWorker(string[] args, string? workRoot = null)

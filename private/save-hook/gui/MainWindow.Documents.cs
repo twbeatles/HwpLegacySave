@@ -41,16 +41,29 @@ public partial class MainWindow
                 return;
             }
 
-            string single = sources[0];
-            string? destinationPath = PromptExportDestination(single);
-            if (destinationPath is null) return;
-
-            await RunSingleExportAsync(single, destinationPath);
+            await RunSingleExportAsync(sources[0]);
         }
 
-        private string? PromptExportDestination(string sourceFile)
+        private static async Task<T> CheckExportPathsAsync<T>(Func<Func<string, bool>, T> check, CancellationToken token)
         {
-            string suggested = LauncherWindowController.SuggestExportPath(sourceFile, File.Exists);
+            try
+            {
+                return await HwpInstallations.InspectWithTimeoutAsync(ct => check(path =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return File.Exists(path);
+                }), cancellationToken: token);
+            }
+            catch (TimeoutException error)
+            {
+                throw new IOException("내보낼 폴더에 접근할 수 있는지 확인한 뒤 다시 시도하세요.", error);
+            }
+        }
+
+        private async Task<string?> PromptExportDestinationAsync(string sourceFile, CancellationToken token)
+        {
+            string suggested = await CheckExportPathsAsync(
+                exists => LauncherWindowController.SuggestExportPath(sourceFile, exists), token);
             var destination = new SaveFileDialog
             {
                 Title = "변환한 HWP 파일을 저장할 위치",
@@ -62,18 +75,23 @@ public partial class MainWindow
             };
             while (true)
             {
+                token.ThrowIfCancellationRequested();
                 if (destination.ShowDialog(this) != true) return null;
-                if (!File.Exists(destination.FileName)) return destination.FileName;
-                // E-2: 도우미가 시작되기 전에 겹침을 알려주고 다음 후보로 다시 묻는다. 덮어쓰기는 허용하지 않는다.
-                SetStatus($"같은 이름의 HWP 파일이 있습니다. 다른 파일 이름을 지정하세요. (다음 후보: {Path.GetFileName(LauncherWindowController.SuggestExportPath(sourceFile, File.Exists))})", StatusKind.Warning);
-                destination.FileName = Path.GetFileName(LauncherWindowController.SuggestExportPath(sourceFile, File.Exists));
+                string selected = destination.FileName;
+                string? next = await CheckExportPathsAsync(exists => exists(selected)
+                    ? LauncherWindowController.SuggestExportPath(sourceFile, exists) : null, token);
+                if (next is null) return selected;
+                SetStatus($"같은 이름의 HWP 파일이 있습니다. 다른 파일 이름을 지정하세요. (다음 후보: {Path.GetFileName(next)})", StatusKind.Warning);
+                destination.FileName = Path.GetFileName(next);
             }
         }
 
-        private async Task RunSingleExportAsync(string sourceFile, string destinationFile)
+        private async Task RunSingleExportAsync(string sourceFile)
         {
             await RunCancellableOperation(async token =>
             {
+                string? destinationFile = await PromptExportDestinationAsync(sourceFile, token);
+                if (destinationFile is null) return;
                 SetStatus("HWP 파일로 변환하는 중입니다. 한글에서 파일 접근을 물으면 허용하세요.");
                 HwpxExportResult result;
                 try
@@ -100,70 +118,18 @@ public partial class MainWindow
 
         private async Task RunBatchExportAsync(string[] sources)
         {
-            // N-2: 같은 폴더·E-2 규칙으로 출력을 정하고 ExportAsync를 순차로 반복한다.
-            IReadOnlyList<(string Source, string Destination)> plan =
-                LauncherWindowController.SuggestBatchExportPaths(sources, File.Exists);
             await RunCancellableOperation(async token =>
             {
-                int done = 0, skipped = 0;
-                var failures = new List<string>();
-                string? cleanupWarning = null;
-                string? lastDone = null;
-                // 하나라도 만들었으면 결과가 있는 폴더를 바로 열 수 있게 한다.
-                void Finish(string text)
+                var plan = await CheckExportPathsAsync(
+                    exists => LauncherWindowController.SuggestBatchExportPaths(sources, exists), token);
+                var result = await HwpxExport.RunBatchAsync(plan, (src, dst, ct) =>
                 {
-                    StatusKind kind = StatusKinds.ForBatchExport(done, failures.Count, skipped);
-                    if (kind == StatusKind.Success && cleanupWarning is not null) kind = StatusKind.Warning;
-                    if (lastDone is string file) SetStatus(text, kind, "폴더에서 보기", () => ShowInFolder(file));
-                    else SetStatus(text, kind);
-                }
-                for (int index = 0; index < plan.Count; index++)
-                {
-                    (string src, string dst) = plan[index];
-                    token.ThrowIfCancellationRequested();
-                    SetStatus(LauncherWindowController.FormatBatchExportProgress(index, plan.Count));
-                    try
-                    {
-                        var worker = new ProcessStartInfo(WindowsIntegration.GetCurrentLauncherExecutablePath());
-                        HwpxExportResult result = await HwpxExport.ExportAsync(src, dst, worker, token);
-                        if (result.CleanupWarning is not null) cleanupWarning ??= result.CleanupWarning;
-                        done++;
-                        lastDone = dst;
-                    }
-                    catch (HangulAlreadyRunningException)
-                    {
-                        // 지금까지 끝난 분량을 버리지 않고 요약에 남긴다.
-                        skipped = plan.Count - done - failures.Count;
-                        Finish("열려 있는 문서를 저장하고 한글을 모두 닫은 뒤 변환을 다시 시도하세요. " +
-                            LauncherWindowController.FormatBatchExportSummary(done, failures, skipped, cleanupWarning));
-                        return;
-                    }
-                    catch (HwpxExportCanceledException error)
-                    {
-                        // 취소와 함께 정리 불확실 안내가 온 경우 메시지를 살리고, 앞선 파일의 별도 경고도 중복 없이 보존한다.
-                        skipped = plan.Count - done - failures.Count;
-                        string? extraWarning = cleanupWarning is not null && error.Message.Contains(cleanupWarning)
-                            ? null : cleanupWarning;
-                        Finish("변환을 중단했습니다. " +
-                            LauncherWindowController.FormatBatchExportSummary(done, failures, skipped, extraWarning) +
-                            $"\n{error.Message}");
-                        return;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // 바깥 취소 문구가 요약을 덮지 않게 여기서 끝내고 정상 복귀한다.
-                        skipped = plan.Count - done - failures.Count;
-                        Finish("변환을 중단했습니다. " +
-                            LauncherWindowController.FormatBatchExportSummary(done, failures, skipped, cleanupWarning));
-                        return;
-                    }
-                    catch (Exception error) when (error is InvalidDataException or IOException or InvalidOperationException)
-                    {
-                        failures.Add($"{Path.GetFileName(src)}: {error.Message}");
-                    }
-                }
-                Finish("변환 완료: " +
-                    LauncherWindowController.FormatBatchExportSummary(done, failures, skipped, cleanupWarning));
+                    var worker = new ProcessStartInfo(WindowsIntegration.GetCurrentLauncherExecutablePath());
+                    return HwpxExport.ExportAsync(src, dst, worker, ct);
+                }, index => SetStatus(LauncherWindowController.FormatBatchExportProgress(index, plan.Count)), token);
+                if (result.LastFile is string file)
+                    SetStatus(result.Message, result.Kind, "폴더에서 보기", () => ShowInFolder(file));
+                else SetStatus(result.Message, result.Kind);
             });
         }
 
@@ -220,7 +186,7 @@ public partial class MainWindow
         private async void ConvertFile(string hwpx)
         {
             if (_busy) return;
-            if (PromptExportDestination(hwpx) is string destination) await RunSingleExportAsync(hwpx, destination);
+            await RunSingleExportAsync(hwpx);
         }
 
         private void ShowInFolder(string file)

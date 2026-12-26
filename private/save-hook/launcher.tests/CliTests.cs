@@ -23,6 +23,9 @@ namespace HwpSaveHook.Launcher.Tests;
 /// <summary>CLI 진단·업데이트 키 생성과 서명 (원본 Program.cs 432-594에서 분리).</summary>
 internal static class CliTests
 {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLink(string link, string existing, IntPtr security);
+
     public static async Task RunAsync(TestHarness h, string dotnet, string cli)
     {
             async Task<(int Code, string Output, string Error)> RunCliEnv(IDictionary<string, string?>? env, params string[] arguments)
@@ -288,7 +291,22 @@ internal static class CliTests
                 var approveByPath = await RunCliEnv(settingsEnv, "approve-build", "--hwp", hashed);
                 h.Check("CLI approve-build: --hwp approves the file's SHA-256",
                     approveByPath.Code == 0 && SaveHookSettings.IsBuildApproved(SaveHookLauncher.TryHashFile(hashed), settingsDir));
+                SaveHookSettings.WriteNormalModeDecision(approvedSha, "try-build", DateTime.UtcNow, settingsDir);
+                using (File.Open(SaveHookSettings.GetApprovedBuildsFilePath(settingsDir), FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    var locked = await RunCliEnv(settingsEnv, "revoke-build", approvedSha);
+                    h.Check("CLI revoke-build: inaccessible list is not an empty list",
+                        locked.Code == 5 && locked.Output.Contains("\"failed\""));
+                }
+                using (File.OpenRead(SaveHookSettings.GetNormalModeDecisionFilePath(settingsDir)))
+                {
+                    var locked = await RunCliEnv(settingsEnv, "revoke-build", approvedSha);
+                    h.Check("CLI revoke-build: cannot claim success with a locked decision",
+                        locked.Code == 5 && SaveHookSettings.IsBuildApproved(approvedSha, settingsDir));
+                }
                 var revoke = await RunCliEnv(settingsEnv, "revoke-build", approvedSha);
+                h.Check("CLI revoke-build: retry clears the cached decision",
+                    SaveHookSettings.ReadNormalModeDecision(settingsDir) is null);
                 var revokeAgain = await RunCliEnv(settingsEnv, "revoke-build", approvedSha);
                 h.Check("CLI revoke-build: removes the approval and reports a second revoke as not approved",
                     revoke.Code == 0 && revoke.Output.Contains("\"revoked\"") && revokeAgain.Output.Contains("\"not-approved\"") &&
@@ -501,6 +519,44 @@ internal static class CliTests
                     selfTestResult.Output.Contains("\"status\": \"not-hooked\"");
                 h.Check("CLI self-test: --json-out writes structured JSON alongside stdout",
                     selfTestResult.Code == 5 && jsonOutValid);
+                byte[] original = File.ReadAllBytes(selfTestDoc);
+                string alias = Path.Combine(settingsDir, "문서 별칭.json");
+                if (!CreateHardLink(alias, selfTestDoc, IntPtr.Zero))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                foreach (string output in new[] { selfTestDoc, selfTestDoc.ToUpperInvariant(),
+                             Path.GetRelativePath(Environment.CurrentDirectory, selfTestDoc), alias })
+                {
+                    var collision = await RunCliEnv(settingsEnv, "self-test", "--file", selfTestDoc,
+                        "--hwp", selfTestStubHwp, "--json-out", output);
+                    h.Check("CLI self-test: refuses an input alias before any diagnostic write",
+                        collision.Code == 2 && collision.Output.Contains("invalid-output") &&
+                        File.ReadAllBytes(selfTestDoc).SequenceEqual(original) && FileIdentity.SameFile(alias, selfTestDoc));
+                }
+                string badSettings = Path.Combine(settingsDir, "unreadable");
+                Directory.CreateDirectory(badSettings);
+                Directory.CreateDirectory(Path.Combine(badSettings, "hwp-path-preference.txt"));
+                var failure = await RunCliEnv(new Dictionary<string, string?> { ["HWPSAVEHOOK_SETTINGS_DIR"] = badSettings },
+                    "self-test", "--file", selfTestDoc, "--json-out", jsonOutFile);
+                h.Check("CLI self-test: I/O failure produces one matching JSON result and exit 5",
+                    failure.Code == 5 && failure.Output.Contains("\"failed\"") &&
+                    File.ReadAllText(jsonOutFile).Trim() == failure.Output.Trim());
+                File.WriteAllText(jsonOutFile, "old");
+                File.SetAttributes(jsonOutFile, FileAttributes.ReadOnly);
+                try
+                {
+                    var readOnly = await RunCliEnv(settingsEnv, "self-test", "--file", selfTestDoc,
+                        "--hwp", selfTestStubHwp, "--json-out", jsonOutFile);
+                    h.Check("CLI self-test: read-only output preserves the old file and reports failure on stdout",
+                        readOnly.Code == 5 && readOnly.Output.Contains("\"failed\"") &&
+                        File.ReadAllText(jsonOutFile) == "old" &&
+                        !Directory.EnumerateFiles(Path.GetDirectoryName(jsonOutFile)!, ".self-test-*.tmp").Any());
+                }
+                finally { File.SetAttributes(jsonOutFile, FileAttributes.Normal); }
+                var replaced = await RunCliEnv(settingsEnv, "self-test", "--file", selfTestDoc,
+                    "--hwp", selfTestStubHwp, "--json-out", jsonOutFile);
+                h.Check("CLI self-test: replaces a separate result, leaves input intact",
+                    replaced.Code == 5 && File.ReadAllText(jsonOutFile).Trim() == replaced.Output.Trim() &&
+                    File.ReadAllBytes(selfTestDoc).SequenceEqual(original));
             }
             finally
             {

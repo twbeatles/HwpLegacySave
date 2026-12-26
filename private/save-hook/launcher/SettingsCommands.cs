@@ -244,16 +244,9 @@ internal static class SettingsCommands
         if (sha is null) return UsageError($"Usage: hwp-save-hook {command} SHA256|--hwp Hwp.exe");
 
         bool approve = command == "approve-build";
-        bool changed;
-        if (approve)
-        {
-            changed = !SaveHookSettings.IsBuildApproved(sha, settings);
-            SaveHookSettings.ApproveBuild(sha, settings);
-        }
-        else
-        {
-            changed = SaveHookSettings.RevokeBuild(sha, settings);
-        }
+        bool changed = approve
+            ? SaveHookSettings.AddBuildApproval(sha, settings)
+            : SaveHookSettings.RevokeBuild(sha, settings);
         InstallDiagnostics.WriteJson(new JsonObject
         {
             ["command"] = command,

@@ -221,7 +221,8 @@ public static class SaveSelfTest
         RunAsync(plan, snapshot, installDirectory, isolateConsole: false, cancellationToken);
 
     internal static async Task<SelfTestOutcome> RunAsync(LaunchPlan plan, SelfTestSnapshot snapshot,
-        string? installDirectory, bool isolateConsole, CancellationToken cancellationToken = default)
+        string? installDirectory, bool isolateConsole, CancellationToken cancellationToken = default,
+        Func<string>? newLogPath = null, Func<Process>? launch = null)
     {
         if (!plan.Hooked)
         {
@@ -229,20 +230,25 @@ public static class SaveSelfTest
             return NotHookedOutcome(plan);
         }
 
-        string log = RejitLog.NewPath();
-        Process Start() => SaveHookLauncher.Launch(plan, [snapshot.CopyPath], log, isolateConsole);
+        string? log = null;
         Process started;
         try
         {
+            log = (newLogPath ?? RejitLog.NewPath)();
+            Process Start() => launch is null
+                ? SaveHookLauncher.Launch(plan, [snapshot.CopyPath], log, isolateConsole)
+                : launch();
             started = await Task.Run(() => installDirectory is null
                 ? Start()
                 : Update.UpdateTransaction.UseRuntimeFiles(installDirectory, Start), cancellationToken).ConfigureAwait(false);
         }
-        catch
+        catch (Exception error)
         {
             // 한글이 사본을 열지 않았다(실행 중 거부·시작 실패·취소). 남길 이유가 없다.
             Discard(snapshot);
-            RejitLog.TryDelete(log);
+            if (log is not null) RejitLog.TryDelete(log);
+            if (error is System.ComponentModel.Win32Exception)
+                throw new IOException($"한글을 시작하지 못했습니다. {error.Message}", error);
             throw;
         }
         using Process process = started;
